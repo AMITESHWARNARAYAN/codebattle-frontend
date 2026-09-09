@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useUserStore } from '../store/userStore';
 import { useAuthStore } from '../store/authStore';
 import { toast } from 'react-hot-toast';
-import { Eye, MessageSquare, Star, ArrowRight, ChevronDown, Info, CheckCircle2, List, FileCode, Check, CheckSquare } from 'lucide-react';
+import { Eye, MessageSquare, Star, ArrowRight, ChevronDown, Info, CheckCircle2, List, FileCode, Check, CheckSquare, Code2 } from 'lucide-react';
 import axios from 'axios';
 import GuestHeader from '../components/GuestHeader';
 
@@ -169,30 +169,60 @@ export default function Profile() {
     return 'bg-[#196127] dark:bg-[#39d353]';
   };
 
-  const solvedTotal = stats?.solvedProblems?.total || profile.totalSolved || 0;
-  const easySolved = stats?.solvedProblems?.easy || profile.easySolved || 0;
-  const mediumSolved = stats?.solvedProblems?.medium || profile.mediumSolved || 0;
-  const hardSolved = stats?.solvedProblems?.hard || profile.hardSolved || 0;
+  const solvedTotal = stats?.solvedProblems?.total ?? profile.totalSolved ?? 0;
+  const easySolved = stats?.solvedProblems?.easy ?? profile.easySolved ?? 0;
+  const mediumSolved = stats?.solvedProblems?.medium ?? profile.mediumSolved ?? 0;
+  const hardSolved = stats?.solvedProblems?.hard ?? profile.hardSolved ?? 0;
 
   const totalEasy = stats?.systemTotals?.easy || 1;
   const totalMedium = stats?.systemTotals?.medium || 1;
   const totalHard = stats?.systemTotals?.hard || 1;
-  const totalProblems = stats?.systemTotals?.total || 1;
+  const totalProblems = stats?.systemTotals?.total || (totalEasy + totalMedium + totalHard);
 
-  const easyPercent = Math.min((easySolved / totalEasy) * 100, 100) || 0;
-  const medPercent = Math.min((mediumSolved / totalMedium) * 100, 100) || 0;
-  const hardPercent = Math.min((hardSolved / totalHard) * 100, 100) || 0;
+  // Proportional shares for Donut chart segments (summing to 100% of solved)
+  const easyShare = solvedTotal > 0 ? (easySolved / solvedTotal) * 100 : 0;
+  const medShare = solvedTotal > 0 ? (mediumSolved / solvedTotal) * 100 : 0;
+  const hardShare = solvedTotal > 0 ? (hardSolved / solvedTotal) * 100 : 0;
 
   const hasContestRating = profile?.hasContestRating || false;
   const contestRating = profile?.contestRating || 0;
-  const globalRank = (profile.globalRank || 1).toLocaleString();
-  const globalContestRank = (profile.globalContestRank || 1).toLocaleString();
-  const totalUsers = (stats?.totalUsers || 1).toLocaleString();
-  const topPercent = hasContestRating
-    ? Math.max(0.01, ((profile.globalContestRank || 1) / (stats?.totalUsers || 1)) * 100).toFixed(2)
-    : Math.max(0.01, ((profile.globalRank || 1) / (stats?.totalUsers || 1)) * 100).toFixed(2);
-  
-  const acceptanceRate = profile.totalMatches > 0 ? ((profile.wins / profile.totalMatches) * 100).toFixed(2) : (stats?.acceptanceRate || 0).toFixed(2);
+
+  // Platform total users
+  const totalUsersCount = profile?.totalUsers || stats?.totalUsers || 1;
+  const totalUsersFormatted = totalUsersCount.toLocaleString();
+
+  // Battle Ranking
+  const isBattleRanked = profile?.isBattleRanked ?? (profile?.totalMatches > 0 || (profile?.rating || 0) > 0);
+  const globalRank = isBattleRanked && profile?.globalRank ? profile.globalRank.toLocaleString() : '~';
+
+  // Contest Ranking
+  const totalContestUsersCount = profile?.totalContestUsers || 1;
+  const totalContestUsersFormatted = totalContestUsersCount.toLocaleString();
+  const isContestRanked = (profile?.contestsParticipated || 0) > 0 && profile?.globalContestRank;
+  const globalContestRank = isContestRanked ? profile.globalContestRank.toLocaleString() : '~';
+
+  // Left sidebar Rank display (Contest rank if contest active, else Battle rank, else Solved rank, else ~)
+  const sidebarRank = hasContestRating && isContestRanked
+    ? profile.globalContestRank.toLocaleString()
+    : (isBattleRanked && profile?.globalRank
+        ? profile.globalRank.toLocaleString()
+        : (profile?.totalSolved > 0 && profile?.globalSolvedRank
+            ? profile.globalSolvedRank.toLocaleString()
+            : '~'));
+
+  // Top Percentile:
+  let topPercent = null;
+  if (hasContestRating && isContestRanked && totalContestUsersCount > 0) {
+    topPercent = Math.max(0.01, (profile.globalContestRank / totalContestUsersCount) * 100).toFixed(2);
+  } else if (isBattleRanked && profile?.globalRank && totalUsersCount > 0) {
+    topPercent = Math.max(0.01, (profile.globalRank / totalUsersCount) * 100).toFixed(2);
+  }
+
+  // Real problem solving submissions & acceptance rate
+  const totalSubmissions = stats?.totalSubmissions ?? (stats?.acceptedSubmissions ?? solvedTotal);
+  const acceptanceRate = stats?.totalSubmissions > 0
+    ? Number(stats.acceptanceRate).toFixed(1)
+    : (stats?.acceptedSubmissions > 0 ? '100.0' : '0.0');
   
   const totalActiveDays = heatmap ? heatmap.filter(day => day.count > 0).length : 0;
   
@@ -244,14 +274,18 @@ export default function Profile() {
   };
 
   const graphData = getContestGraphData();
-  const highlightedBarIndex = Math.min(19, Math.max(0, 19 - Math.floor((topPercent / 100) * 20)));
+  const highlightedBarIndex = topPercent ? Math.min(19, Math.max(0, 19 - Math.floor((Number(topPercent) / 100) * 20))) : 10;
 
   return (
     <div className="min-h-screen bg-[#fafafa] dark:bg-[#000000] text-[#262626] dark:text-[#eff2f6] font-sans">
       <header className="bg-white dark:bg-[#282828] border-b border-gray-200 dark:border-gray-800 h-14 flex items-center px-6 sticky top-0 z-50">
-        <div className="flex items-center gap-4 cursor-pointer" onClick={() => navigate('/')}>
-          <div className="w-6 h-6 bg-yellow-500 rounded-sm"></div>
-          <span className="font-semibold text-lg">CodeBattle</span>
+        <div className="flex items-center gap-2.5 cursor-pointer group" onClick={() => navigate('/')}>
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-amber-500 to-orange-500 flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+            <Code2 className="w-4 h-4 text-white" />
+          </div>
+          <span className="font-extrabold text-lg tracking-tight bg-gradient-to-r from-orange-500 via-amber-400 to-orange-600 bg-clip-text text-transparent">
+            CodeBattle
+          </span>
         </div>
         <div className="ml-auto">
           <GuestHeader />
@@ -279,7 +313,7 @@ export default function Profile() {
                 </p>
               )}
               <div className="text-[13px] text-[#262626] dark:text-[#eff2f6]">
-                Rank <span className="font-semibold">{globalRank}</span>
+                Rank <span className="font-semibold">{sidebarRank}</span>
               </div>
             </div>
           </div>
@@ -408,7 +442,7 @@ export default function Profile() {
                   <div>
                     <p className="text-[#8c8c8c] text-[12px] mb-1">Global Ranking</p>
                     <p className="text-[13px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">
-                      {globalContestRank}<span className="text-[#bfbfbf] font-normal ml-1">/{totalUsers}</span>
+                      {globalContestRank}<span className="text-[#bfbfbf] font-normal ml-1">/{totalContestUsersFormatted}</span>
                     </p>
                   </div>
                   <div>
@@ -440,7 +474,7 @@ export default function Profile() {
               <div className="w-[40%] pl-6 flex flex-col">
                 <div>
                   <p className="text-[#8c8c8c] text-[12px] mb-1">Top</p>
-                  <p className="text-[28px] leading-tight font-semibold text-[#262626] dark:text-[#eff2f6]">{topPercent}%</p>
+                  <p className="text-[28px] leading-tight font-semibold text-[#262626] dark:text-[#eff2f6]">{topPercent ? `${topPercent}%` : '~'}</p>
                 </div>
                 <div className="flex-1 relative mt-4 flex items-end justify-start gap-[2px]">
                   {/* Dynamic Bar Chart */}
@@ -461,30 +495,50 @@ export default function Profile() {
           ) : (
             /* Simple Battle Rating Banner (no contests yet) */
             <div className="bg-white dark:bg-[#282828] rounded-lg p-5 shadow-sm">
-              <div className="flex items-center gap-8">
+              <div className="flex flex-wrap items-center gap-8">
                 <div>
                   <p className="text-[#8c8c8c] text-[12px] mb-1">Battle Rating</p>
                   <p className="text-[28px] leading-tight font-semibold text-[#262626] dark:text-[#eff2f6]">{profile.rating || 0}</p>
                 </div>
                 <div>
                   <p className="text-[#8c8c8c] text-[12px] mb-1">Global Ranking</p>
-                  <p className="text-[13px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">
-                    {globalRank}<span className="text-[#bfbfbf] font-normal ml-1">/{totalUsers}</span>
+                  <p className="text-[14px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">
+                    {globalRank}<span className="text-[#bfbfbf] font-normal ml-1">/{totalUsersFormatted}</span>
                   </p>
                 </div>
+                {topPercent && (
+                  <div>
+                    <p className="text-[#8c8c8c] text-[12px] mb-1">Top</p>
+                    <p className="text-[14px] mt-1 font-semibold text-[#ffa116]">{topPercent}%</p>
+                  </div>
+                )}
                 <div>
                   <p className="text-[#8c8c8c] text-[12px] mb-1">Wins</p>
-                  <p className="text-[13px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">{profile.wins || 0}</p>
+                  <p className="text-[14px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">{profile.wins || 0}</p>
                 </div>
                 <div>
                   <p className="text-[#8c8c8c] text-[12px] mb-1">Matches</p>
-                  <p className="text-[13px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">{profile.totalMatches || 0}</p>
+                  <p className="text-[14px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">{profile.totalMatches || 0}</p>
+                </div>
+                <div>
+                  <p className="text-[#8c8c8c] text-[12px] mb-1">Win Rate</p>
+                  <p className="text-[14px] mt-1 font-semibold text-[#262626] dark:text-[#eff2f6]">
+                    {profile.totalMatches > 0 ? ((profile.wins / profile.totalMatches) * 100).toFixed(1) : 0}%
+                  </p>
                 </div>
               </div>
-              <div className="mt-4 py-3 px-4 bg-[#f7f8fa] dark:bg-[#1e1e1e] rounded-lg">
+              <div className="mt-4 py-2.5 px-4 bg-[#f7f8fa] dark:bg-[#1e1e1e] rounded-lg flex items-center justify-between">
                 <p className="text-[12px] text-[#8c8c8c]">
-                  Contest Rating will appear here after you participate in your first rated contest.
+                  {isBattleRanked
+                    ? `Ranked #${globalRank} among ${totalUsersFormatted} users. Participate in rated contests to unlock your Contest Rating.`
+                    : 'Contest Rating will appear here after you participate in your first rated contest.'}
                 </p>
+                <button
+                  onClick={() => navigate('/matchmaking')}
+                  className="text-xs font-semibold text-orange-500 hover:text-orange-600 transition-colors ml-4 whitespace-nowrap"
+                >
+                  Battle Now →
+                </button>
               </div>
             </div>
           )}
@@ -495,41 +549,86 @@ export default function Profile() {
             {/* Solved Problems Chart */}
             <div className="w-[55%] bg-white dark:bg-[#282828] rounded-lg p-5 shadow-sm flex items-center justify-between">
               <div className="relative w-28 h-28 flex-shrink-0 mx-auto">
-                {/* SVG Donut Chart with Dots */}
+                {/* SVG Donut Chart */}
                 <svg viewBox="0 0 36 36" className="w-full h-full transform -rotate-90">
-                  <path className="text-[#f0f0f0] dark:text-[#404040]" strokeWidth="1" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <path className="text-[#00b8a3]" strokeDasharray={`${Math.max(easyPercent, 1)}, 100`} strokeWidth="1" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <path className="text-[#ffc01e]" strokeDasharray={`${Math.max(medPercent, 1)}, 100`} strokeDashoffset={`-${easyPercent}`} strokeWidth="1" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <path className="text-[#ef4743]" strokeDasharray={`${Math.max(hardPercent, 1)}, 100`} strokeDashoffset={`-${easyPercent + medPercent}`} strokeWidth="1" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <circle cx="18" cy="2.0845" r="1.5" fill="#00b8a3" />
-                  <circle cx="33.9155" cy="18" r="1.5" fill="#ef4743" />
-                  <circle cx="2.0845" cy="18" r="1.5" fill="#ffc01e" />
+                  {/* Background Track */}
+                  <path
+                    className="text-[#f0f0f0] dark:text-[#383838]"
+                    strokeWidth="2.8"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                  {/* Easy Slice (Green) */}
+                  {easyShare > 0 && (
+                    <path
+                      className="text-[#00b8a3] transition-all duration-500"
+                      strokeDasharray={`${easyShare}, 100`}
+                      strokeWidth="2.8"
+                      strokeLinecap={solvedTotal === easySolved ? 'round' : 'butt'}
+                      stroke="currentColor"
+                      fill="none"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                    />
+                  )}
+                  {/* Medium Slice (Yellow) */}
+                  {medShare > 0 && (
+                    <path
+                      className="text-[#ffc01e] transition-all duration-500"
+                      strokeDasharray={`${medShare}, 100`}
+                      strokeDashoffset={`-${easyShare}`}
+                      strokeWidth="2.8"
+                      strokeLinecap={solvedTotal === mediumSolved ? 'round' : 'butt'}
+                      stroke="currentColor"
+                      fill="none"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                    />
+                  )}
+                  {/* Hard Slice (Red) */}
+                  {hardShare > 0 && (
+                    <path
+                      className="text-[#ef4743] transition-all duration-500"
+                      strokeDasharray={`${hardShare}, 100`}
+                      strokeDashoffset={`-${easyShare + medShare}`}
+                      strokeWidth="2.8"
+                      strokeLinecap={solvedTotal === hardSolved ? 'round' : 'butt'}
+                      stroke="currentColor"
+                      fill="none"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                    />
+                  )}
                 </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center pt-1">
-                  <span className="text-[22px] font-semibold text-[#262626] dark:text-[#eff2f6] leading-none mb-1">
-                    {acceptanceRate}<span className="text-[12px] font-normal">%</span>
+                <div className="absolute inset-0 flex flex-col items-center justify-center pt-0.5 text-center pointer-events-none">
+                  <span className="text-[20px] font-bold text-[#262626] dark:text-[#eff2f6] leading-none mb-0.5">
+                    {acceptanceRate}<span className="text-[11px] font-normal text-[#8c8c8c] ml-0.5">%</span>
                   </span>
-                  <span className="text-[11px] text-[#262626] dark:text-[#eff2f6]">
+                  <span className="text-[10px] uppercase font-semibold tracking-wider text-[#8c8c8c]">
                     Acceptance
                   </span>
-                  <span className="text-[10px] text-[#8c8c8c] mt-2">
-                    {solvedTotal} submissions
+                  <span className="text-[10px] text-[#8c8c8c] dark:text-[#a0a0a0] mt-1.5 font-medium">
+                    {totalSubmissions} {totalSubmissions === 1 ? 'submission' : 'submissions'}
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-col justify-center gap-4 w-[100px] ml-auto mr-4 text-center">
-                <div className="flex flex-col">
-                  <span className="text-[#00b8a3] text-[12px] mb-0.5">Easy</span>
-                  <span className="text-[#262626] dark:text-[#eff2f6] text-[13px] font-semibold">{easySolved}<span className="text-[#8c8c8c] font-normal">/{totalEasy}</span></span>
+              <div className="flex flex-col justify-center gap-3 w-[110px] ml-auto mr-2 text-left">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#00b8a3] text-[12px] font-medium">Easy</span>
+                  <span className="text-[#262626] dark:text-[#eff2f6] text-[12px] font-bold">
+                    {easySolved}<span className="text-[#8c8c8c] font-normal ml-0.5">/{totalEasy}</span>
+                  </span>
                 </div>
-                <div className="flex flex-col">
-                  <span className="text-[#ffc01e] text-[12px] mb-0.5">Med.</span>
-                  <span className="text-[#262626] dark:text-[#eff2f6] text-[13px] font-semibold">{mediumSolved}<span className="text-[#8c8c8c] font-normal">/{totalMedium}</span></span>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#ffc01e] text-[12px] font-medium">Med.</span>
+                  <span className="text-[#262626] dark:text-[#eff2f6] text-[12px] font-bold">
+                    {mediumSolved}<span className="text-[#8c8c8c] font-normal ml-0.5">/{totalMedium}</span>
+                  </span>
                 </div>
-                <div className="flex flex-col">
-                  <span className="text-[#ef4743] text-[12px] mb-0.5">Hard</span>
-                  <span className="text-[#262626] dark:text-[#eff2f6] text-[13px] font-semibold">{hardSolved}<span className="text-[#8c8c8c] font-normal">/{totalHard}</span></span>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#ef4743] text-[12px] font-medium">Hard</span>
+                  <span className="text-[#262626] dark:text-[#eff2f6] text-[12px] font-bold">
+                    {hardSolved}<span className="text-[#8c8c8c] font-normal ml-0.5">/{totalHard}</span>
+                  </span>
                 </div>
               </div>
             </div>
@@ -633,8 +732,16 @@ export default function Profile() {
             <div className="divide-y divide-[#f0f0f0] dark:divide-[#404040]">
               {stats?.recentSubmissions?.length > 0 ? (
                 stats.recentSubmissions.map((sub, idx) => (
-                  <div key={idx} className="px-5 py-3.5 flex justify-between items-center hover:bg-[#fafafa] dark:hover:bg-[#333] cursor-pointer">
-                    <span className="text-[13px] font-medium text-[#262626] dark:text-[#eff2f6]">
+                  <div
+                    key={idx}
+                    onClick={() => sub.problem?._id && navigate(`/problem/${sub.problem._id}`)}
+                    className="px-5 py-3.5 flex justify-between items-center hover:bg-[#fafafa] dark:hover:bg-[#333] cursor-pointer transition-colors group"
+                  >
+                    <span className="text-[13px] font-medium text-[#262626] dark:text-[#eff2f6] group-hover:text-orange-500 transition-colors flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                        sub.problem?.difficulty === 'Easy' ? 'bg-[#00b8a3]' :
+                        sub.problem?.difficulty === 'Hard' ? 'bg-[#ef4743]' : 'bg-[#ffc01e]'
+                      }`} />
                       {sub.problem?.title || 'Unknown Problem'}
                     </span>
                     <span className="text-xs text-[#8c8c8c]">

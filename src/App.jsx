@@ -208,7 +208,7 @@ function AppRoutes() {
         <Route path="/contests/:id/ranking" element={<ContestRanking />} />
         <Route path="/matchmaking" element={<Matchmaking />} />
         <Route path="/friend-challenge" element={<FriendChallenge />} />
-        <Route path="/match/solo" element={<ProtectedRoute><SoloPractice /></ProtectedRoute>} />
+        <Route path="/match/solo" element={<SoloPractice />} />
         <Route path="/match/join/:inviteCode" element={<ProtectedRoute><JoinChallenge /></ProtectedRoute>} />
         <Route path="/match/:matchId" element={<ProtectedRoute><CodeEditor /></ProtectedRoute>} />
         <Route path="/code-editor/:problemId" element={<CodeEditorNew />} />

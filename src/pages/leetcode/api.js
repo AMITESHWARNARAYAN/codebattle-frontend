@@ -194,3 +194,20 @@ export async function createComment(discussionId, content, token) {
   if (!res.ok) throw new Error('Failed to comment');
   return res.json();
 }
+
+export async function fetchPrevProblem(problemId, token) {
+  const res = await fetch(`${API_URL}/problems/${problemId}/previous`, {
+    headers: { ...authHeader(token) }
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function fetchNextProblem(problemId, token) {
+  const res = await fetch(`${API_URL}/problems/${problemId}/next`, {
+    headers: { ...authHeader(token) }
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+

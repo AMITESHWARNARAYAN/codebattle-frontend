@@ -5,7 +5,7 @@ import Editor from '@monaco-editor/react';
 import { toast } from 'react-hot-toast';
 import { LANGUAGES, DEFAULT_CODE } from './constants';
 import * as api from './api';
-import { DescriptionTab, EditorialTab, SolutionsTab, SubmissionsTab, TestCasePanel, Confetti, ShortcutsModal } from './Panels';
+import { DescriptionTab, EditorialTab, SolutionsTab, SubmissionsTab, TestCasePanel, Confetti, ShortcutsModal, NotesTab } from './Panels';
 import { useThemeStore } from '../../store/themeStore';
 
 // Error Boundary
@@ -63,6 +63,8 @@ function LeetCodeEditorInner() {
   const [leftWidth, setLeftWidth] = useState(() => parseFloat(localStorage.getItem('lc_lw')) || 45);
   const [editorHeight, setEditorHeight] = useState(() => parseFloat(localStorage.getItem('lc_eh')) || 65);
   const [showConsole, setShowConsole] = useState(true);
+  const [wordWrap, setWordWrap] = useState(() => localStorage.getItem('lc_ww') || 'on');
+  const [isZen, setIsZen] = useState(false);
   const [leftTab, setLeftTab] = useState('description');
   const [bottomTab, setBottomTab] = useState('testcase');
   const [activeTestCase, setActiveTestCase] = useState(0);
@@ -98,6 +100,7 @@ function LeetCodeEditorInner() {
   useEffect(() => { localStorage.setItem('lc_eh', editorHeight); }, [editorHeight]);
   useEffect(() => { localStorage.setItem('lc_fs', fontSize); }, [fontSize]);
   useEffect(() => { localStorage.setItem('lc_lang', language); }, [language]);
+  useEffect(() => { localStorage.setItem('lc_ww', wordWrap); }, [wordWrap]);
 
   // Fetch problem
   useEffect(() => {
@@ -202,6 +205,44 @@ function LeetCodeEditorInner() {
 
 
 
+  const updateEditorMarkers = (errors) => {
+    if (!monacoRef.current || !editorRef.current) return;
+    const model = editorRef.current.getModel();
+    if (!model) return;
+
+    if (!errors || errors.length === 0) {
+      monacoRef.current.editor.setModelMarkers(model, 'compiler', []);
+      return;
+    }
+
+    const markers = [];
+    const errorText = Array.isArray(errors) ? errors.join('\n') : String(errors);
+    const regex = /(?:line\s+|:)(\d+)(?::(\d+))?/gi;
+    let match;
+    while ((match = regex.exec(errorText)) !== null) {
+      const line = parseInt(match[1], 10);
+      const col = match[2] ? parseInt(match[2], 10) : 1;
+      if (line > 0 && line <= model.getLineCount()) {
+        markers.push({
+          startLineNumber: line,
+          startColumn: col,
+          endLineNumber: line,
+          endColumn: model.getLineMaxColumn(line),
+          message: errorText.slice(0, 200),
+          severity: monacoRef.current.MarkerSeverity.Error
+        });
+      }
+    }
+    monacoRef.current.editor.setModelMarkers(model, 'compiler', markers);
+  };
+
+  const handleFormatCode = () => {
+    if (editorRef.current) {
+      editorRef.current.getAction('editor.action.formatDocument')?.run();
+      toast.success('Code formatted');
+    }
+  };
+
   // Run ALL visible test cases (batch)
   const handleRun = async () => {
     if (running || submitting) return;
@@ -210,8 +251,13 @@ function LeetCodeEditorInner() {
     try {
       const r = await api.runCodeBatch(code, language, problem._id, token, customCases);
       setRunResult({ ...r, status: r.testCasesPassed === r.totalTestCases && !r.errors?.length ? 'Accepted' : (r.status || 'Wrong Answer') });
+      updateEditorMarkers(r.errors || (r.status?.toLowerCase().includes('error') ? [r.compile_output || r.status] : []));
       toast[r.testCasesPassed === r.totalTestCases ? 'success' : 'error'](r.testCasesPassed === r.totalTestCases ? '✓ All cases passed!' : `✗ ${r.testCasesPassed}/${r.totalTestCases} passed`);
-    } catch (e) { toast.error(e.message); setRunResult({ status: e.message, testCasesPassed: 0, totalTestCases: 0, outputs: [], errors: [e.message] }); }
+    } catch (e) { 
+      toast.error(e.message); 
+      setRunResult({ status: e.message, testCasesPassed: 0, totalTestCases: 0, outputs: [], errors: [e.message] }); 
+      updateEditorMarkers([e.message]);
+    }
     finally { setRunning(false); }
   };
 
@@ -222,6 +268,7 @@ function LeetCodeEditorInner() {
     try {
       const r = await api.submitCode(code, language, problem._id, token);
       setSubmitResult(r);
+      updateEditorMarkers(r.errors || (r.status?.toLowerCase().includes('error') ? [r.compile_output || r.status] : []));
       if (r.status === 'Accepted') {
         if (!token) {
           toast.success('✓ All test cases passed! Sign in to track your progress & rank.');
@@ -236,7 +283,10 @@ function LeetCodeEditorInner() {
       if (token) {
         api.fetchSubmissions(problemId, token).then(setSubmissions);
       }
-    } catch (e) { toast.error(e.message); }
+    } catch (e) { 
+      toast.error(e.message); 
+      updateEditorMarkers([e.message]);
+    }
     finally { setSubmitting(false); }
   };
 
@@ -267,8 +317,21 @@ function LeetCodeEditorInner() {
     document.addEventListener('mousemove', onMove); document.addEventListener('mouseup', onUp);
   };
 
+  const handleCopyCode = () => {
+    if (code) {
+      navigator.clipboard.writeText(code);
+      toast.success('✓ Code copied to clipboard');
+    }
+  };
+
   const fmtTime = (s) => `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
-  const TABS = [{ id: 'description', label: 'Description' }, { id: 'editorial', label: 'Editorial' }, { id: 'solutions', label: 'Solutions', count: discussions.length }, { id: 'submissions', label: 'Submissions', count: submissions.length }];
+  const TABS = [
+    { id: 'description', label: 'Description' },
+    { id: 'editorial', label: 'Editorial' },
+    { id: 'solutions', label: 'Solutions', count: discussions.length },
+    { id: 'submissions', label: 'Submissions', count: submissions.length },
+    { id: 'notes', label: 'Notes' },
+  ];
 
   if (loading) return <div className="h-screen bg-slate-100 dark:bg-[#1a1a2e] flex items-center justify-center"><div className="w-6 h-6 border-2 border-slate-300 dark:border-[#3c3c3c] border-t-[#2cbb5d] rounded-full animate-spin" /></div>;
   if (!problem) return <div className="h-screen bg-slate-100 dark:bg-[#1a1a2e] flex items-center justify-center text-center"><p className="text-[#ef4743] mb-3">Problem not found</p><button onClick={() => navigate('/problems')} className="px-4 py-2 bg-[#2cbb5d] text-white rounded-lg text-sm">Go Back</button></div>;
@@ -337,25 +400,30 @@ function LeetCodeEditorInner() {
       {/* MAIN */}
       <div className="flex-1 flex overflow-hidden">
         {/* LEFT */}
-        <div className="flex flex-col overflow-hidden bg-white dark:bg-[#282828] border-r border-slate-300 dark:border-none min-w-0" style={{ width: `${leftWidth}%` }}>
-          <div className="flex border-b border-slate-300 dark:border-[#3c3c3c] bg-slate-200 dark:bg-slate-900 overflow-x-auto flex-shrink-0">
-            {TABS.map(t => (
-              <button key={t.id} onClick={() => setLeftTab(t.id)} className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition flex items-center gap-1.5 ${leftTab === t.id ? 'border-slate-800 dark:border-white text-slate-800 dark:text-white' : 'border-transparent text-slate-500 dark:text-[#eff1f680] hover:text-slate-800 dark:hover:text-[#eff1f6a0]'}`}>
-                {t.label}
-                {t.count > 0 && <span className="px-1.5 py-0.5 rounded-full bg-[#ffffff15] text-[10px]">{t.count}</span>}
-              </button>
-            ))}
-          </div>
-          <div className="flex-1 overflow-y-auto lc-scroll">
-            {leftTab === 'description' && <DescriptionTab problem={problem} liked={liked} disliked={disliked} likeCount={likeCount} dislikeCount={dislikeCount} bookmarked={bookmarked} onLike={handleLike} onDislike={handleDislike} onBookmark={handleBookmark} hints={hints} unlockedHints={unlockedHints} onUnlockHint={i => setUnlockedHints(p => [...new Set([...p, i])])} similarProblems={similarProblems} onNavigate={id => navigate(`/problem/${id}`)} loading={loading} />}
-            {leftTab === 'editorial' && <EditorialTab editorial={editorial} loading={editorialLoading} onLoad={handleLoadEditorial} />}
-            {leftTab === 'solutions' && <SolutionsTab discussions={discussions} discussionCount={discussions.length} />}
-            {leftTab === 'submissions' && <SubmissionsTab submissions={submissions} onViewCode={onViewCode} />}
-          </div>
-        </div>
+        {!isZen && (
+          <>
+            <div className="flex flex-col overflow-hidden bg-white dark:bg-[#282828] border-r border-slate-300 dark:border-none min-w-0" style={{ width: `${leftWidth}%` }}>
+              <div className="flex border-b border-slate-300 dark:border-[#3c3c3c] bg-slate-200 dark:bg-slate-900 overflow-x-auto flex-shrink-0">
+                {TABS.map(t => (
+                  <button key={t.id} onClick={() => setLeftTab(t.id)} className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition flex items-center gap-1.5 ${leftTab === t.id ? 'border-slate-800 dark:border-white text-slate-800 dark:text-white' : 'border-transparent text-slate-500 dark:text-[#eff1f680] hover:text-slate-800 dark:hover:text-[#eff1f6a0]'}`}>
+                    {t.label}
+                    {t.count > 0 && <span className="px-1.5 py-0.5 rounded-full bg-[#ffffff15] text-[10px]">{t.count}</span>}
+                  </button>
+                ))}
+              </div>
+              <div className="flex-1 overflow-y-auto lc-scroll">
+                {leftTab === 'description' && <DescriptionTab problem={problem} liked={liked} disliked={disliked} likeCount={likeCount} dislikeCount={dislikeCount} bookmarked={bookmarked} onLike={handleLike} onDislike={handleDislike} onBookmark={handleBookmark} hints={hints} unlockedHints={unlockedHints} onUnlockHint={i => setUnlockedHints(p => [...new Set([...p, i])])} similarProblems={similarProblems} onNavigate={id => navigate(`/problem/${id}`)} loading={loading} />}
+                {leftTab === 'editorial' && <EditorialTab editorial={editorial} loading={editorialLoading} onLoad={handleLoadEditorial} />}
+                {leftTab === 'solutions' && <SolutionsTab discussions={discussions} discussionCount={discussions.length} />}
+                {leftTab === 'submissions' && <SubmissionsTab submissions={submissions} onViewCode={onViewCode} />}
+                {leftTab === 'notes' && <NotesTab problemId={problemId} />}
+              </div>
+            </div>
 
-        {/* H-RESIZE */}
-        <div className="w-[5px] flex-shrink-0 cursor-col-resize bg-[#1a1a2e] hover:bg-[#ffa11640] active:bg-[#ffa11660] transition-colors" onMouseDown={startHResize} />
+            {/* H-RESIZE */}
+            <div className="w-[5px] flex-shrink-0 cursor-col-resize bg-[#1a1a2e] hover:bg-[#ffa11640] active:bg-[#ffa11660] transition-colors" onMouseDown={startHResize} />
+          </>
+        )}
 
         {/* RIGHT */}
         <div className="flex-1 flex flex-col overflow-hidden bg-slate-50 dark:bg-[#1e1e1e] min-w-0">
@@ -365,11 +433,23 @@ function LeetCodeEditorInner() {
               <svg className="w-3.5 h-3.5 text-[#2cbb5d]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6" /></svg>
               <span className="text-xs font-medium text-slate-800 dark:text-[#eff1f6]">Code</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <select value={language} onChange={e => setLanguage(e.target.value)} className="bg-white dark:bg-[#3c3c3c] text-slate-800 dark:text-[#eff1f6] border border-slate-300 dark:border-none text-xs rounded px-2 py-1 outline-none cursor-pointer">
                 {LANGUAGES.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
-              <button onClick={handleReset} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition" title="Reset">
+              <button onClick={handleCopyCode} className="px-2 py-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition text-[11px] font-bold" title="Copy Code">
+                Copy
+              </button>
+              <button onClick={handleFormatCode} className="px-2 py-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition text-[11px] font-bold" title="Format Code (Shift+Alt+F)">
+                Format
+              </button>
+              <button onClick={() => setWordWrap(w => w === 'on' ? 'off' : 'on')} className="px-2 py-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition text-[11px] font-bold" title="Toggle Word Wrap">
+                {wordWrap === 'on' ? 'Wrap' : 'No-Wrap'}
+              </button>
+              <button onClick={() => setIsZen(z => !z)} className={`px-2 py-1 rounded transition text-[11px] font-bold ${isZen ? 'bg-orange-500 text-white shadow-xs' : 'hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680]'}`} title="Toggle Zen Mode">
+                {isZen ? 'Exit Zen' : 'Zen'}
+              </button>
+              <button onClick={handleReset} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition" title="Reset to Template">
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M1 4v6h6M23 20v-6h-6" /><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15" /></svg>
               </button>
               <button onClick={() => setFontSize(f => Math.min(22, f + 1))} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition text-[10px] font-bold">A+</button>
@@ -381,7 +461,7 @@ function LeetCodeEditorInner() {
           <div className="flex-1 flex flex-col overflow-hidden">
             <div style={{ height: showConsole ? `${editorHeight}%` : '100%' }} className="overflow-hidden">
               <Editor beforeMount={handleEditorWillMount} onMount={handleEditorDidMount} height="100%" language={language === 'cpp' ? 'cpp' : language} value={code} onChange={v => setCode(v || '')} theme={isDark ? 'vs-dark' : 'vs'}
-                options={{ minimap: { enabled: false }, fontSize, fontFamily: "'Fira Code','Consolas',monospace", fontLigatures: true, lineNumbers: 'on', scrollBeyondLastLine: false, automaticLayout: true, padding: { top: 12, bottom: 12 }, tabSize: language === 'python' ? 4 : 2, bracketPairColorization: { enabled: true }, smoothScrolling: true, cursorBlinking: 'smooth', renderLineHighlight: 'line' }}
+                options={{ minimap: { enabled: false }, fontSize, fontFamily: "'Fira Code','Consolas',monospace", fontLigatures: true, lineNumbers: 'on', scrollBeyondLastLine: false, automaticLayout: true, padding: { top: 12, bottom: 12 }, tabSize: language === 'python' ? 4 : 2, bracketPairColorization: { enabled: true }, smoothScrolling: true, cursorBlinking: 'smooth', renderLineHighlight: 'line', wordWrap: wordWrap }}
               />
             </div>
             {showConsole && (

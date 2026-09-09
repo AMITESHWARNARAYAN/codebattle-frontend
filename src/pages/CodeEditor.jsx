@@ -15,7 +15,7 @@ import {
   removeListener 
 } from '../utils/socket';
 import { toast } from 'react-hot-toast';
-import { TestCasePanel, Confetti } from './leetcode/Panels';
+import { TestCasePanel, Confetti, formatNamedInput, formatConstraint } from './leetcode/Panels';
 import { LANGUAGES, DEFAULT_CODE, DIFF_COLORS } from './leetcode/constants';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
@@ -48,6 +48,7 @@ export default function CodeEditor() {
   const [showConsole, setShowConsole] = useState(true);
   const [bottomTab, setBottomTab] = useState('testcase');
   const [activeTestCase, setActiveTestCase] = useState(0);
+  const [customCases, setCustomCases] = useState([]);
 
   // Timer
   const [timeLeft, setTimeLeft] = useState(600);
@@ -61,7 +62,31 @@ export default function CodeEditor() {
   const [showConfetti, setShowConfetti] = useState(false);
 
   // Match state
-  const [opponentSubmitted, setOpponentSubmitted] = useState(false);
+  const [wordWrap, setWordWrap] = useState('on');
+
+  const onAddCase = () => {
+    setCustomCases(c => [...c, { input: '', expectedOutput: '' }]);
+    setActiveTestCase((problem?.testCases || []).length + customCases.length);
+  };
+
+  const onRemoveCase = (customIdx) => {
+    setCustomCases(c => c.filter((_, i) => i !== customIdx));
+    setActiveTestCase(0);
+  };
+
+  const handleCopyCode = () => {
+    if (code) {
+      navigator.clipboard.writeText(code);
+      toast.success('✓ Code copied to clipboard');
+    }
+  };
+
+  const handleFormatCode = () => {
+    if (editorRef.current) {
+      editorRef.current.getAction('editor.action.formatDocument')?.run();
+      toast.success('Code formatted');
+    }
+  };
 
   // Fetch match data
   useEffect(() => {
@@ -195,7 +220,7 @@ export default function CodeEditor() {
     try {
       const res = await fetch(`${API_URL}/judge/run-batch`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ code, language, problemId: problem?._id || problemId })
+        body: JSON.stringify({ code, language, problemId: problem?._id || problemId, customCases })
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
       const r = await res.json();
@@ -322,35 +347,85 @@ export default function CodeEditor() {
       <div className="flex-1 flex overflow-hidden">
         {/* LEFT - Problem Description */}
         <div className="flex flex-col overflow-hidden bg-[#282828]" style={{ width: `${leftWidth}%` }}>
-          <div className="flex-1 overflow-y-auto p-5 space-y-5 text-sm lc-scroll">
+          <div className="flex-1 overflow-y-auto p-5 space-y-6 text-sm lc-scroll">
             <div>
-              <h1 className="text-xl font-semibold mb-1">{problem.title}</h1>
-              <span className="text-sm font-medium" style={{ color: DIFF_COLORS[problem.difficulty] }}>{problem.difficulty}</span>
-            </div>
-            <div className="text-[#eff1f6cc] leading-relaxed whitespace-pre-wrap">{problem.description}</div>
-
-            {(problem.examples || []).map((ex, i) => (
-              <div key={i} className="space-y-2">
-                <p className="font-semibold">Example {i + 1}:</p>
-                <div className="bg-[#ffffff08] rounded-lg p-4 border-l-2 border-[#3c3c3c] font-mono text-xs space-y-1">
-                  <div><span className="font-bold">Input:</span> <span className="text-[#eff1f6cc]">{ex.input}</span></div>
-                  <div><span className="font-bold">Output:</span> <span className="text-[#eff1f6cc]">{ex.output}</span></div>
-                  {ex.explanation && <div><span className="font-bold">Explanation:</span> <span className="text-[#eff1f6cc]">{ex.explanation}</span></div>}
-                </div>
+              <div className="flex items-center gap-2 mb-2 flex-wrap">
+                <span className="text-xs px-2.5 py-0.5 rounded font-bold border" style={{ color: DIFF_COLORS[problem.difficulty] || '#cbd5e1', backgroundColor: `${DIFF_COLORS[problem.difficulty]}12`, borderColor: `${DIFF_COLORS[problem.difficulty]}25` }}>
+                  {problem.difficulty}
+                </span>
               </div>
-            ))}
+              <h1 className="text-xl font-bold text-white mb-1">{problem.title}</h1>
+            </div>
 
+            <div className="text-[#eff1f6] leading-relaxed text-sm description-content dark-desc" dangerouslySetInnerHTML={{ __html: problem.description }} />
+
+            {/* Examples — LeetCode Card Presentation */}
+            <div className="space-y-5">
+              {(problem.examples || []).map((ex, i) => {
+                const formattedInput = formatNamedInput(ex.input, problem.metaData?.params);
+                return (
+                  <div key={i} className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="font-bold text-white text-xs tracking-wide">Example {i + 1}:</p>
+                      <button
+                        onClick={() => {
+                          const text = `Input: ${formattedInput}\nOutput: ${ex.output}${ex.explanation ? `\nExplanation: ${ex.explanation}` : ''}`;
+                          navigator.clipboard.writeText(text);
+                          toast.success(`Example ${i + 1} copied!`);
+                        }}
+                        className="text-[11px] font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition px-2 py-0.5 rounded bg-white/5 hover:bg-white/10"
+                        title="Copy this example"
+                      >
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                        <span>Copy</span>
+                      </button>
+                    </div>
+
+                    <div className="bg-[#1a1a1a] rounded-xl p-4 border border-[#333333] font-mono text-xs space-y-2 select-text shadow-xs">
+                      <div>
+                        <span className="font-bold text-white">Input: </span>
+                        <span className="text-[#eff1f6cc] whitespace-pre-wrap">{formattedInput}</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-white">Output: </span>
+                        <span className="text-[#eff1f6cc] whitespace-pre-wrap">{ex.output}</span>
+                      </div>
+                      {ex.explanation && (
+                        <div className="pt-2 border-t border-[#2a2a2a]">
+                          <span className="font-bold text-white">Explanation: </span>
+                          <span className="text-[#eff1f6b0] whitespace-pre-wrap">{ex.explanation}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Constraints */}
             {problem.constraints && (
-              <div>
-                <p className="font-semibold mb-2">Constraints:</p>
-                <ul className="list-disc list-inside space-y-1 text-[#eff1f6cc]">
-                  {problem.constraints.split('\n').filter(Boolean).map((c, i) => <li key={i} className="font-mono text-xs">{c.replace(/^[-•]\s*/, '')}</li>)}
+              <div className="space-y-2 pt-2">
+                <p className="font-bold text-white text-xs tracking-wide">Constraints:</p>
+                <ul className="space-y-1.5 list-none">
+                  {problem.constraints
+                    .split(/\n|(?<=\.)\s+(?=[0-9A-Za-z-–])/g)
+                    .map(c => c.trim())
+                    .filter(Boolean)
+                    .map((c, i) => (
+                      <li key={i} className="text-xs text-[#eff1f6cc] flex items-start gap-2">
+                        <span className="text-slate-500 font-black select-none mt-0.5">•</span>
+                        <code
+                          className="bg-white/10 px-2 py-0.5 rounded-md text-[#eff1f6] font-mono text-[12px] border border-white/5"
+                          dangerouslySetInnerHTML={{ __html: formatConstraint(c) }}
+                        />
+                      </li>
+                    ))}
                 </ul>
               </div>
             )}
 
             {problem.tags?.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5 pt-2">
                 {problem.tags.map((t, i) => <span key={i} className="px-2.5 py-1 rounded-full bg-[#ffffff0f] text-[#eff1f6a0] text-xs">{t}</span>)}
               </div>
             )}
@@ -368,10 +443,19 @@ export default function CodeEditor() {
               <svg className="w-3.5 h-3.5 text-[#2cbb5d]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg>
               <span className="text-xs font-medium">Code</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <select value={language} onChange={e => setLanguage(e.target.value)} className="bg-[#3c3c3c] text-[#eff1f6] text-xs rounded px-2 py-1 border-none outline-none cursor-pointer">
                 {LANGUAGES.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
+              <button onClick={handleCopyCode} className="px-2 py-1 rounded hover:bg-[#ffffff12] text-[#eff1f680] transition text-[11px] font-bold" title="Copy Code">
+                Copy
+              </button>
+              <button onClick={handleFormatCode} className="px-2 py-1 rounded hover:bg-[#ffffff12] text-[#eff1f680] transition text-[11px] font-bold" title="Format Code (Shift+Alt+F)">
+                Format
+              </button>
+              <button onClick={() => setWordWrap(w => w === 'on' ? 'off' : 'on')} className="px-2 py-1 rounded hover:bg-[#ffffff12] text-[#eff1f680] transition text-[11px] font-bold" title="Toggle Word Wrap">
+                {wordWrap === 'on' ? 'Wrap' : 'No-Wrap'}
+              </button>
               <button onClick={handleReset} className="p-1 rounded hover:bg-[#ffffff12] text-[#eff1f680] transition" title="Reset">
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/></svg>
               </button>
@@ -383,14 +467,14 @@ export default function CodeEditor() {
           <div className="flex-1 flex flex-col overflow-hidden">
             <div style={{ height: showConsole ? `${editorHeight}%` : '100%' }} className="overflow-hidden">
               <Editor onMount={ed => { editorRef.current = ed; }} height="100%" language={language === 'cpp' ? 'cpp' : language} value={code} onChange={v => setCode(v || '')} theme="vs-dark"
-                options={{ minimap: { enabled: false }, fontSize, fontFamily: "'Fira Code','Consolas',monospace", lineNumbers: 'on', scrollBeyondLastLine: false, automaticLayout: true, padding: { top: 12, bottom: 12 }, tabSize: language === 'python' ? 4 : 2, bracketPairColorization: { enabled: true }, smoothScrolling: true, cursorBlinking: 'smooth', renderLineHighlight: 'line' }}
+                options={{ minimap: { enabled: false }, fontSize, fontFamily: "'Fira Code','Consolas',monospace", lineNumbers: 'on', scrollBeyondLastLine: false, automaticLayout: true, padding: { top: 12, bottom: 12 }, tabSize: language === 'python' ? 4 : 2, bracketPairColorization: { enabled: true }, smoothScrolling: true, cursorBlinking: 'smooth', renderLineHighlight: 'line', wordWrap: wordWrap }}
               />
             </div>
             {showConsole && (
               <>
                 <div className="h-[5px] flex-shrink-0 cursor-row-resize bg-[#1a1a2e] hover:bg-[#ffa11640] active:bg-[#ffa11660] transition-colors" onMouseDown={startVResize} />
                 <div style={{ height: `${100 - editorHeight}%` }} className="overflow-hidden">
-                  <TestCasePanel testCases={visibleTestCases} activeCase={activeTestCase} setActiveCase={setActiveTestCase} runResult={runResult} submitResult={submitResult} activeTab={bottomTab} setActiveTab={setBottomTab} customCases={[]} setCustomCases={() => {}} onAddCase={() => {}} onRemoveCase={() => {}} />
+                  <TestCasePanel testCases={visibleTestCases} activeCase={activeTestCase} setActiveCase={setActiveTestCase} runResult={runResult} submitResult={submitResult} activeTab={bottomTab} setActiveTab={setBottomTab} customCases={customCases} setCustomCases={setCustomCases} onAddCase={onAddCase} onRemoveCase={onRemoveCase} />
                 </div>
               </>
             )}

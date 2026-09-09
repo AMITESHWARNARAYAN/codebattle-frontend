@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMatchStore } from '../store/matchStore';
 import { toast } from 'react-hot-toast';
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
 export default function SoloPractice() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -17,28 +19,53 @@ export default function SoloPractice() {
     hasInitiatedRef.current = true;
 
     const initiateSoloMatch = async () => {
-      try {
-        setLoading(true);
-        const match = await startSoloMatch(problemId);
-
-        if (isDailyChallenge) {
-          sessionStorage.setItem('isDailyChallenge', 'true');
-        }
-
-        navigate(`/problem/${match.problem._id || match.problem}`);
-      } catch (error) {
-        console.error('Failed to start solo match:', error);
-        toast.error(error.response?.data?.message || 'Failed to start solo match');
-        setTimeout(() => {
-          navigate('/');
-        }, 2000);
-      } finally {
-        setLoading(false);
+      if (isDailyChallenge) {
+        sessionStorage.setItem('isDailyChallenge', 'true');
       }
+
+      // 1. If a specific problemId was provided in query, go straight to the editor
+      if (problemId) {
+        navigate(`/problem/${problemId}`, { replace: true });
+        return;
+      }
+
+      // 2. Try creating solo match via match store (logged in user)
+      const token = localStorage.getItem('token');
+      if (token) {
+        try {
+          setLoading(true);
+          const match = await startSoloMatch(null);
+          const pid = match?.problem?._id || match?.problem || match?.problemId;
+          if (pid) {
+            navigate(`/problem/${pid}`, { replace: true });
+            return;
+          }
+        } catch (error) {
+          console.warn('Solo match API error, falling back to random problem:', error);
+        }
+      }
+
+      // 3. Fallback: fetch a random problem directly (works for both guests & logged in)
+      try {
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        const res = await fetch(`${API_URL}/problems/random`, { headers });
+        if (res.ok) {
+          const randProb = await res.json();
+          if (randProb?._id) {
+            navigate(`/problem/${randProb._id}`, { replace: true });
+            return;
+          }
+        }
+      } catch (e) {
+        console.error('Random problem fallback error:', e);
+      }
+
+      // 4. If all else fails, go to problems list
+      navigate('/problems', { replace: true });
     };
 
     initiateSoloMatch();
-  }, [startSoloMatch, navigate, problemId, isDailyChallenge]);
+  }, [problemId, isDailyChallenge, startSoloMatch, navigate]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition-colors">

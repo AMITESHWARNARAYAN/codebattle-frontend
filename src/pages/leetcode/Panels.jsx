@@ -74,7 +74,85 @@ export function ShortcutsModal({ show, onClose }) {
   );
 }
 
-/* ─── Description Tab ─── */
+/* ─── Helpers for LeetCode-exact Formatting ─── */
+export function formatNamedInput(rawInput, metaParams = []) {
+  if (!rawInput || typeof rawInput !== 'string') return rawInput || '';
+  const trimmed = rawInput.trim();
+
+  // If already contains variable assignment e.g. "nums = [2,7,11,15], target = 9"
+  if (trimmed.includes(' = ') || /^[a-zA-Z_$][a-zA-Z0-9_$]*\s*=/.test(trimmed)) {
+    return trimmed;
+  }
+
+  // If no metaParams provided, return raw input
+  if (!metaParams || metaParams.length === 0) {
+    return trimmed;
+  }
+
+  // Try parsing as JSON array e.g. "[[2,7,11,15], 9]" or "[10, 7]"
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed) && parsed.length === metaParams.length) {
+      return metaParams.map((p, idx) => `${p.name} = ${JSON.stringify(parsed[idx])}`).join(', ');
+    }
+  } catch {
+    // Continue to comma splitting
+  }
+
+  // Parse comma-separated inputs outside brackets/quotes
+  const parts = [];
+  let cur = '';
+  let bracketDepth = 0;
+  let inQuotes = false;
+  let quoteChar = '';
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (inQuotes) {
+      cur += ch;
+      if (ch === quoteChar && trimmed[i - 1] !== '\\') {
+        inQuotes = false;
+      }
+    } else if (ch === '"' || ch === "'") {
+      inQuotes = true;
+      quoteChar = ch;
+      cur += ch;
+    } else if (ch === '[' || ch === '{' || ch === '(') {
+      bracketDepth++;
+      cur += ch;
+    } else if (ch === ']' || ch === '}' || ch === ')') {
+      bracketDepth--;
+      cur += ch;
+    } else if (ch === ',' && bracketDepth === 0) {
+      parts.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+
+  if (parts.length === metaParams.length) {
+    return metaParams.map((p, idx) => `${p.name} = ${parts[idx]}`).join(', ');
+  }
+
+  if (metaParams.length === 1 && parts.length === 1) {
+    return `${metaParams[0].name} = ${parts[0]}`;
+  }
+
+  return trimmed;
+}
+
+export function formatConstraint(text) {
+  if (!text) return '';
+  return text
+    .replace(/(\d+)\^([0-9\-]+)/g, '$1<sup>$2</sup>')
+    .replace(/([a-zA-Z_]+)\^([0-9\-]+)/g, '$1<sup>$2</sup>')
+    .replace(/^[-•*]\s*/, '')
+    .trim();
+}
+
+/* ─── Description Tab (Exact LeetCode Format) ─── */
 export function DescriptionTab({ problem, liked, disliked, likeCount, dislikeCount, bookmarked, onLike, onDislike, onBookmark, hints, unlockedHints, onUnlockHint, similarProblems, onNavigate, loading }) {
   const [showTags, setShowTags] = useState(true);
 
@@ -95,14 +173,13 @@ export function DescriptionTab({ problem, liked, disliked, likeCount, dislikeCou
     }
   }
 
-  // Constraints come from DB — all 100 problems now have real per-problem constraints
   const constraints = problem.constraints || '';
 
   return (
-    <div className="p-5 space-y-5 text-sm">
+    <div className="p-5 space-y-6 text-sm">
       {/* Title + Category + Difficulty */}
       <div>
-        <div className="flex items-center gap-2 mb-2 flex-wrap">
+        <div className="flex items-center gap-2 mb-2.5 flex-wrap">
           {problem.category && (
             <span className="px-2.5 py-0.5 rounded text-xs font-semibold bg-slate-100 dark:bg-[#2a2a2a] text-slate-700 dark:text-white flex items-center gap-1.5 border border-slate-200 dark:border-[#3e3e3e]" style={{ borderLeft: `3px solid ${problem.category.color || '#3b82f6'}` }}>
               <span>{problem.category.icon || '📚'}</span>
@@ -111,7 +188,7 @@ export function DescriptionTab({ problem, liked, disliked, likeCount, dislikeCou
           )}
           <span className="text-xs px-2.5 py-0.5 rounded font-bold border" style={{ color: DIFF_COLORS[problem.difficulty] || '#cbd5e1', backgroundColor: `${DIFF_COLORS[problem.difficulty]}12`, borderColor: `${DIFF_COLORS[problem.difficulty]}25` }}>{problem.difficulty}</span>
         </div>
-        <h1 className="text-xl font-semibold text-slate-800 dark:text-white">{problem.title}</h1>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white">{problem.title}</h1>
       </div>
 
       {/* Like / Dislike / Bookmark */}
@@ -129,42 +206,95 @@ export function DescriptionTab({ problem, liked, disliked, likeCount, dislikeCou
         </button>
       </div>
 
-      {/* Description — now contains rich HTML with <code>, <ul>, <p>, <strong> tags */}
-      <div className="text-slate-700 dark:text-[#eff1f6cc] leading-relaxed text-sm description-content dark-desc" dangerouslySetInnerHTML={{ __html: problem.description }} />
+      {/* Problem Statement — Rich HTML with formatting */}
+      <div className="text-slate-800 dark:text-[#eff1f6] leading-relaxed text-sm description-content dark-desc" dangerouslySetInnerHTML={{ __html: problem.description }} />
 
-      {/* Examples — now human-readable (e.g. "nums = [2,7,11,15], target = 9") */}
-      {examples.map((ex, i) => (
-        <div key={i} className="space-y-2">
-          <p className="font-semibold text-slate-800 dark:text-white">Example {i + 1}:</p>
-          <div className="bg-slate-100 dark:bg-[#ffffff06] rounded-lg p-4 border-l-[3px] border-slate-300 dark:border-[#3b82f640] font-mono text-xs space-y-1.5">
-            <div><span className="font-bold text-slate-800 dark:text-white">Input: </span><span className="text-slate-600 dark:text-[#eff1f6cc]">{ex.input}</span></div>
-            <div><span className="font-bold text-slate-800 dark:text-white">Output: </span><span className="text-slate-600 dark:text-[#eff1f6cc]">{ex.output}</span></div>
-            {ex.explanation && <div className="text-slate-500 dark:text-[#eff1f6a0] pt-1 border-t border-slate-200 dark:border-[#ffffff08]"><span className="font-bold text-slate-600 dark:text-[#eff1f6b0]">Explanation: </span>{ex.explanation}</div>}
-          </div>
-        </div>
-      ))}
+      {/* Examples — Exact LeetCode Card Presentation */}
+      <div className="space-y-5">
+        {examples.map((ex, i) => {
+          const formattedInput = formatNamedInput(ex.input, problem.metaData?.params);
+          return (
+            <div key={i} className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="font-bold text-slate-900 dark:text-white text-xs tracking-wide">
+                  Example {i + 1}:
+                </p>
+                <button
+                  onClick={() => {
+                    const text = `Input: ${formattedInput}\nOutput: ${ex.output}${ex.explanation ? `\nExplanation: ${ex.explanation}` : ''}`;
+                    navigator.clipboard.writeText(text);
+                    toast.success(`Example ${i + 1} copied to clipboard!`);
+                  }}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white flex items-center gap-1.5 transition px-2 py-0.5 rounded bg-slate-200/70 hover:bg-slate-300 dark:bg-white/5 dark:hover:bg-white/10"
+                  title="Copy this example"
+                >
+                  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                  <span>Copy</span>
+                </button>
+              </div>
 
-      {/* Constraints */}
+              <div className="bg-slate-100/90 dark:bg-[#1a1a1a] rounded-xl p-4 border border-slate-200/90 dark:border-[#333333] font-mono text-xs space-y-2 select-text shadow-xs">
+                <div>
+                  <span className="font-bold text-slate-900 dark:text-white">Input: </span>
+                  <span className="text-slate-700 dark:text-[#eff1f6cc] whitespace-pre-wrap">{formattedInput}</span>
+                </div>
+                <div>
+                  <span className="font-bold text-slate-900 dark:text-white">Output: </span>
+                  <span className="text-slate-700 dark:text-[#eff1f6cc] whitespace-pre-wrap">{ex.output}</span>
+                </div>
+                {ex.explanation && (
+                  <div className="pt-2 border-t border-slate-200/80 dark:border-[#2a2a2a]">
+                    <span className="font-bold text-slate-900 dark:text-white">Explanation: </span>
+                    <span className="text-slate-600 dark:text-[#eff1f6b0] whitespace-pre-wrap">{ex.explanation}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Constraints — LeetCode-style with code pills & superscripts */}
       {constraints && constraints.toLowerCase() !== 'none' && (
-        <div>
-          <p className="font-semibold text-slate-800 dark:text-white mb-2">Constraints:</p>
-          <ul className="list-disc list-inside space-y-1 text-slate-600 dark:text-[#eff1f6cc]">
-            {constraints.split('\n').filter(Boolean).map((c, i) => (
-              <li key={i} className="text-xs text-slate-500 dark:text-[#eff1f6a0]"><code className="bg-slate-100 dark:bg-[#ffffff08] px-1.5 py-0.5 rounded text-slate-700 dark:text-[#eff1f6cc] font-mono text-[11px]">{c.replace(/^[-•]\s*/, '')}</code></li>
-            ))}
+        <div className="space-y-2 pt-2">
+          <p className="font-bold text-slate-900 dark:text-white text-xs tracking-wide">Constraints:</p>
+          <ul className="space-y-1.5 list-none">
+            {constraints
+              .split(/\n|(?<=\.)\s+(?=[0-9A-Za-z-–])/g)
+              .map(c => c.trim())
+              .filter(Boolean)
+              .map((c, i) => (
+                <li key={i} className="text-xs text-slate-600 dark:text-[#eff1f6cc] flex items-start gap-2">
+                  <span className="text-slate-400 dark:text-slate-500 font-black select-none mt-0.5">•</span>
+                  <code
+                    className="bg-slate-100 dark:bg-white/10 px-2 py-0.5 rounded-md text-slate-800 dark:text-[#eff1f6] font-mono text-[12px] border border-slate-200/60 dark:border-white/5"
+                    dangerouslySetInnerHTML={{ __html: formatConstraint(c) }}
+                  />
+                </li>
+              ))}
           </ul>
+        </div>
+      )}
+
+      {/* Follow-up Section (if problem has one) */}
+      {problem.followUp && (
+        <div className="p-3.5 rounded-xl bg-orange-500/10 border border-orange-500/20 text-xs text-slate-800 dark:text-slate-200 space-y-1">
+          <p className="font-bold text-orange-500 flex items-center gap-1.5">
+            <span>💡</span> Follow-up:
+          </p>
+          <p className="text-slate-700 dark:text-slate-300 pl-5 leading-relaxed">{problem.followUp}</p>
         </div>
       )}
 
       {/* Topics / Tags (collapsible) */}
       {problem.tags && problem.tags.length > 0 && (
         <div>
-          <button onClick={() => setShowTags(!showTags)} className="flex items-center gap-2 font-semibold text-slate-800 dark:text-white text-sm">
+          <button onClick={() => setShowTags(!showTags)} className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-xs tracking-wide">
             Topics <svg className={`w-3 h-3 transition-transform ${showTags ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M19 9l-7 7-7-7" /></svg>
           </button>
           {showTags && (
             <div className="flex flex-wrap gap-1.5 mt-2">
-              {problem.tags.map((tag, i) => <span key={i} className="px-2.5 py-1 rounded-full bg-slate-200 dark:bg-[#ffffff0f] text-slate-600 dark:text-[#eff1f6a0] hover:bg-slate-300 dark:hover:bg-[#ffffff18] cursor-pointer transition">{tag}</span>)}
+              {problem.tags.map((tag, i) => <span key={i} className="px-2.5 py-1 rounded-full bg-slate-200 dark:bg-[#ffffff0f] text-slate-600 dark:text-[#eff1f6a0] hover:bg-slate-300 dark:hover:bg-[#ffffff18] cursor-pointer transition text-xs">{tag}</span>)}
             </div>
           )}
         </div>
@@ -173,7 +303,7 @@ export function DescriptionTab({ problem, liked, disliked, likeCount, dislikeCou
       {/* Company Tags */}
       {problem.companyTags && problem.companyTags.length > 0 && (
         <div>
-          <p className="font-semibold text-slate-800 dark:text-white mb-2">Companies</p>
+          <p className="font-bold text-slate-900 dark:text-white text-xs tracking-wide mb-2">Companies</p>
           <div className="flex flex-wrap gap-1.5">
             {problem.companyTags.map((c, i) => <span key={i} className="px-2.5 py-1 rounded-full bg-slate-200 dark:bg-[#ffffff0f] text-slate-650 dark:text-[#eff1f6a0] text-xs">{c}</span>)}
           </div>
@@ -183,7 +313,7 @@ export function DescriptionTab({ problem, liked, disliked, likeCount, dislikeCou
       {/* Hints */}
       {hints && hints.length > 0 && (
         <div>
-          <p className="font-semibold text-slate-800 dark:text-white mb-2">Hints</p>
+          <p className="font-bold text-slate-900 dark:text-white text-xs tracking-wide mb-2">Hints</p>
           <div className="space-y-2">
             {hints.map((hint, i) => (
               <button key={i} onClick={() => onUnlockHint(i)} className="w-full text-left p-3 rounded-lg bg-slate-200/50 dark:bg-[#ffffff08] hover:bg-slate-200 dark:hover:bg-[#ffffff12] transition text-xs">
@@ -199,7 +329,7 @@ export function DescriptionTab({ problem, liked, disliked, likeCount, dislikeCou
       {/* Similar Problems */}
       {similarProblems && similarProblems.length > 0 && (
         <div>
-          <p className="font-semibold text-slate-800 dark:text-white mb-2">Similar Questions</p>
+          <p className="font-bold text-slate-900 dark:text-white text-xs tracking-wide mb-2">Similar Questions</p>
           <div className="space-y-1">
             {similarProblems.map((sp, i) => (
               <button key={i} onClick={() => onNavigate && onNavigate(sp._id)} className="flex items-center justify-between w-full p-2 rounded hover:bg-slate-200 dark:hover:bg-[#ffffff08] transition text-xs">
@@ -322,10 +452,45 @@ export function PercentileBar({ label, value, percentile, unit }) {
   );
 }
 
-/* ─── TestCase Panel (with editable inputs + custom cases) ─── */
+/* ─── Notes Tab ─── */
+export function NotesTab({ problemId }) {
+  const [note, setNote] = useState(() => localStorage.getItem(`note_${problemId}`) || '');
+  const [saved, setSaved] = useState(false);
+
+  const handleChange = (e) => {
+    const v = e.target.value;
+    setNote(v);
+    localStorage.setItem(`note_${problemId}`, v);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  return (
+    <div className="p-5 space-y-3 h-full flex flex-col">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-bold text-slate-800 dark:text-white flex items-center gap-2">
+          <span>📝</span> Personal Scratchpad & Notes
+        </h3>
+        {saved && <span className="text-xs text-emerald-500 font-semibold animate-pulse">✓ Saved</span>}
+      </div>
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Jot down your algorithm approach, edge cases, or complexity notes. Auto-saved locally per problem.
+      </p>
+      <textarea
+        value={note}
+        onChange={handleChange}
+        placeholder="Write pseudocode, ideas, edge cases, time/space complexity analysis here..."
+        className="w-full flex-1 min-h-[350px] p-4 bg-slate-100 dark:bg-black/30 border border-slate-300 dark:border-[#3c3c3c] rounded-xl font-mono text-xs text-slate-800 dark:text-slate-200 outline-none focus:border-orange-500 transition resize-none leading-relaxed"
+      />
+    </div>
+  );
+}
+
+/* ─── TestCase Panel (with editable inputs + custom cases + pass/fail badges) ─── */
 export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult, submitResult, activeTab, setActiveTab, customCases, setCustomCases, onAddCase, onRemoveCase }) {
   const allCases = [...(testCases || []), ...(customCases || [])];
-  const result = activeTab === 'result' ? (submitResult || runResult) : null;
+  const activeResult = submitResult || runResult;
+  const result = activeTab === 'result' ? activeResult : null;
 
   const handleInputChange = (idx, value) => {
     if (idx >= (testCases || []).length) {
@@ -350,18 +515,26 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
       <div className="flex-1 overflow-y-auto p-3">
         {activeTab === 'testcase' ? (
           <div>
-            <div className="flex gap-1 mb-3 flex-wrap items-center">
-              {allCases.map((_, i) => (
-                <button key={i} onClick={() => setActiveCase(i)}
-                  className={`px-3 py-1 rounded text-xs font-medium transition ${activeCase === i ? 'bg-slate-250 dark:bg-[#ffffff1a] text-slate-800 dark:text-white' : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-[#ffffff0d] hover:text-slate-800 dark:hover:text-white'}`}
-                >
-                  Case {i + 1}
-                  {i >= (testCases || []).length && (
-                    <span onClick={(e) => { e.stopPropagation(); onRemoveCase?.(i - (testCases || []).length); }} className="ml-1 text-[#ef4743] hover:text-[#ff6b6b]">×</span>
-                  )}
-                </button>
-              ))}
-              <button onClick={onAddCase} className="px-2 py-1 rounded text-xs text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-[#ffffff0d] hover:text-slate-800 dark:hover:text-[#eff1f6] transition" title="Add custom test case">+</button>
+            <div className="flex gap-1.5 mb-3 flex-wrap items-center">
+              {allCases.map((_, i) => {
+                const caseOut = activeResult?.outputs?.find(o => o.testCase === (i + 1));
+                return (
+                  <button key={i} onClick={() => setActiveCase(i)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${activeCase === i ? 'bg-slate-200 dark:bg-white/15 text-slate-900 dark:text-white shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'}`}
+                  >
+                    <span>Case {i + 1}</span>
+                    {caseOut && (
+                      <span className={`text-[11px] font-black ${caseOut.passed ? 'text-emerald-500' : 'text-rose-500'}`}>
+                        {caseOut.passed ? '✓' : '✗'}
+                      </span>
+                    )}
+                    {i >= (testCases || []).length && (
+                      <span onClick={(e) => { e.stopPropagation(); onRemoveCase?.(i - (testCases || []).length); }} className="ml-1 text-rose-500 hover:text-rose-400 font-black">×</span>
+                    )}
+                  </button>
+                );
+              })}
+              <button onClick={onAddCase} className="px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-200/80 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/20 transition" title="Add custom test case">+ Custom Case</button>
             </div>
             {allCases[activeCase] && (
               <div className="space-y-2">
@@ -417,29 +590,51 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
                 )}
 
                 {result.outputs?.map((out, i) => (
-                  <div key={i} className={`p-3 rounded-lg border text-xs ${out.passed ? 'bg-[#2cbb5d10] border-[#2cbb5d30]' : 'bg-[#ef474310] border-[#ef474330]'} relative`}>
-                    <div className="flex items-center justify-between mb-2">
-                      <div className={`font-medium ${out.passed ? 'text-[#2cbb5d]' : 'text-[#ef4743]'}`}>
-                        {out.passed ? '✓' : '✗'} Case {out.testCase}
+                  <div key={i} className={`p-4 rounded-xl border text-xs ${out.passed ? 'bg-emerald-500/5 border-emerald-500/30' : 'bg-rose-500/5 border-rose-500/30'} relative mb-3 shadow-xs`}>
+                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-200/50 dark:border-white/10">
+                      <div className={`font-bold ${out.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                        {out.passed ? '✓ Test Case' : '✗ Test Case'} {out.testCase}
                       </div>
                       {out.isHidden && (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#ef474312] text-[#ef4743] border border-[#ef474325]">
-                          Private Test Case
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/10 text-rose-500 border border-rose-500/20">
+                          Hidden Test Case
                         </span>
                       )}
                     </div>
-                    {out.input && <div className="mb-1"><span className="text-slate-500 dark:text-slate-400">Input: </span><span className="font-mono text-slate-700 dark:text-[#eff1f6cc]">{out.input}</span></div>}
-                    {out.expectedOutput && <div className="mb-1"><span className="text-slate-500 dark:text-slate-400">Expected: </span><span className="font-mono text-slate-700 dark:text-[#eff1f6cc]">{out.expectedOutput}</span></div>}
-                    {out.actualOutput && <div className="mb-1"><span className="text-slate-500 dark:text-slate-400">Output: </span><span className={`font-mono ${out.passed ? 'text-[#2cbb5d]' : 'text-[#ef4743]'}`}>{out.actualOutput}</span></div>}
-                    {out.stdout && <div className="mb-1"><span className="text-slate-500 dark:text-slate-400">Stdout: </span><span className="font-mono text-slate-500 dark:text-slate-400">{out.stdout}</span></div>}
-                    {out.error && <div className="mt-1 text-[#ef4743] font-mono break-all">{out.error}</div>}
+                    {out.input && (
+                      <div className="mb-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-0.5">Input</span>
+                        <div className="bg-slate-100 dark:bg-black/30 p-2 rounded-lg font-mono text-slate-700 dark:text-[#eff1f6cc] break-all border border-slate-200/60 dark:border-white/5">{out.input}</div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
+                      {out.expectedOutput && (
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block mb-0.5">Expected Output</span>
+                          <div className="bg-emerald-500/10 border border-emerald-500/20 p-2 rounded-lg font-mono font-bold text-emerald-700 dark:text-emerald-300 break-all">{out.expectedOutput}</div>
+                        </div>
+                      )}
+                      {out.actualOutput && (
+                        <div>
+                          <span className={`text-[10px] font-bold uppercase tracking-wider ${out.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'} block mb-0.5`}>Your Output</span>
+                          <div className={`p-2 rounded-lg font-mono font-bold break-all border ${out.passed ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20'}`}>{out.actualOutput}</div>
+                        </div>
+                      )}
+                    </div>
+                    {out.stdout && (
+                      <div className="mb-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-0.5">Stdout (Debug Prints)</span>
+                        <pre className="bg-slate-900 text-slate-200 p-2.5 rounded-lg font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">{out.stdout}</pre>
+                      </div>
+                    )}
+                    {out.error && <div className="mt-2 text-rose-500 font-mono text-[11px] p-2 bg-rose-500/10 rounded-lg border border-rose-500/20 break-all">{out.error}</div>}
                   </div>
                 ))}
 
                 {result.errors?.length > 0 && (
-                  <div className="p-3 rounded-lg bg-[#ef474310] border border-[#ef474330]">
-                    <div className="text-xs font-medium text-[#ef4743] mb-1">Errors</div>
-                    {result.errors.map((e, i) => <div key={i} className="text-xs font-mono text-[#ef4743cc] break-all">{e}</div>)}
+                  <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20">
+                    <div className="text-xs font-bold text-rose-500 mb-1.5">Runtime Errors</div>
+                    {result.errors.map((e, i) => <div key={i} className="text-xs font-mono text-rose-600 dark:text-rose-400 break-all">{e}</div>)}
                   </div>
                 )}
               </div>

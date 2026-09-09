@@ -1,274 +1,305 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
-import { Trophy, Calendar, Users, Clock, ArrowLeft, Play, CheckCircle } from 'lucide-react';
+import { 
+  ChevronLeft, 
+  Search, 
+  Code2, 
+  CheckCircle2, 
+  ChevronRight, 
+  Filter, 
+  X 
+} from 'lucide-react';
 import GuestHeader from '../components/GuestHeader';
-import { useRequireAuth } from '../contexts/AuthGuardContext';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 export default function Challenges() {
   const navigate = useNavigate();
   const { user, token } = useAuthStore();
-  const [activeChallenges, setActiveChallenges] = useState([]);
-  const [upcomingChallenges, setUpcomingChallenges] = useState([]);
-  const [completedChallenges, setCompletedChallenges] = useState([]);
-  const [activeTab, setActiveTab] = useState('active');
+
+  const [problems, setProblems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const requireAuth = useRequireAuth();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedDifficulty, setSelectedDifficulty] = useState('All');
+  const [selectedTag, setSelectedTag] = useState('All');
 
   useEffect(() => {
-    fetchChallenges();
+    fetchCpProblems();
   }, [token]);
 
-  const fetchChallenges = async () => {
+  const fetchCpProblems = async () => {
     try {
       setLoading(true);
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      
-      const [activeRes, upcomingRes, completedRes] = await Promise.all([
-        axios.get(`${API_URL}/challenges`, { headers }),
-        axios.get(`${API_URL}/challenges/upcoming`, { headers }),
-        axios.get(`${API_URL}/challenges/completed`, { headers })
-      ]);
-
-      setActiveChallenges(activeRes.data || []);
-      setUpcomingChallenges(upcomingRes.data || []);
-      setCompletedChallenges(completedRes.data || []);
+      const res = await axios.get(`${API_URL}/problems?isCP=true&limit=1000`, { headers });
+      const list = res.data?.problems || [];
+      setProblems(list);
     } catch (error) {
-      console.error('Fetch challenges error:', error);
+      console.error('Fetch CP problems error:', error);
+      toast.error('Failed to load CP challenges');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleStartChallenge = async (challengeId) => {
-    if (!requireAuth(null, 'Sign in to Take Challenges', 'Create a free CodeBattle account or sign in to complete admin challenges, earn reward points, and claim badges.')) return;
-    try {
-      const response = await axios.post(
-        `${API_URL}/challenges/${challengeId}/start`,
-        {},
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      
-      toast.success('Challenge started!');
-      navigate(`/match/solo?problemId=${response.data.problemId}&challengeId=${challengeId}`);
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to start challenge');
-    }
-  };
+  // Distinct tags for quick filtering
+  const allTags = useMemo(() => {
+    const set = new Set();
+    problems.forEach(p => {
+      (p.tags || []).forEach(t => set.add(t));
+    });
+    return ['All', ...Array.from(set).sort()];
+  }, [problems]);
 
-  const getTimeRemaining = (endDate) => {
-    const now = new Date();
-    const end = new Date(endDate);
-    const diff = end - now;
-    
-    if (diff <= 0) return 'Ended';
-    
-    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-    
-    if (days > 0) return `${days}d ${hours}h remaining`;
-    return `${hours}h remaining`;
-  };
+  // Filtered problems list
+  const filteredProblems = useMemo(() => {
+    return problems.filter(p => {
+      // Difficulty filter
+      if (selectedDifficulty !== 'All' && p.difficulty !== selectedDifficulty) {
+        return false;
+      }
+      // Tag filter
+      if (selectedTag !== 'All' && !(p.tags || []).includes(selectedTag)) {
+        return false;
+      }
+      // Search filter
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const titleMatch = (p.title || '').toLowerCase().includes(q);
+        const tagMatch = (p.tags || []).some(t => t.toLowerCase().includes(q));
+        const descMatch = (p.description || '').toLowerCase().includes(q);
+        if (!titleMatch && !tagMatch && !descMatch) return false;
+      }
+      return true;
+    });
+  }, [problems, selectedDifficulty, selectedTag, searchQuery]);
 
-  const renderChallengeCard = (challenge, showStartButton = false) => (
-    <div key={challenge._id} className="glass border border-slate-700 rounded-lg p-4 sm:p-6 hover:border-orange-500 transition">
-      <div className="flex flex-col sm:flex-row items-start justify-between mb-4 gap-3">
-        <div className="flex-1 w-full">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-2">
-            <h3 className="text-lg sm:text-xl font-bold">{challenge.title}</h3>
-            <span className={`px-2 py-1 rounded text-xs font-semibold ${
-              challenge.difficulty === 'Easy' ? 'bg-green-900 text-green-300' :
-              challenge.difficulty === 'Medium' ? 'bg-yellow-900 text-yellow-300' :
-              'bg-red-900 text-red-300'
-            }`}>
-              {challenge.difficulty}
-            </span>
-            {challenge.userStatus === 'completed' && (
-              <span className="px-2 py-1 bg-green-900 text-green-300 rounded text-xs font-semibold flex items-center gap-1">
-                <CheckCircle className="w-3 h-3" />
-                Completed
-              </span>
-            )}
-          </div>
-          <p className="text-slate-400 text-sm sm:text-base mb-4">{challenge.description}</p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-4">
-        <div className="flex items-center gap-2 text-sm text-slate-400">
-          <Trophy className="w-4 h-4 text-indigo-400" />
-          <span>{challenge.problem?.title}</span>
-        </div>
-        <div className="flex items-center gap-2 text-sm text-slate-400">
-          <Users className="w-4 h-4 text-orange-400" />
-          <span>{challenge.totalParticipants} participants</span>
-        </div>
-        <div className="flex items-center gap-2 text-sm text-slate-400">
-          <Calendar className="w-4 h-4 text-orange-400" />
-          <span>{new Date(challenge.startDate).toLocaleDateString()}</span>
-        </div>
-        <div className="flex items-center gap-2 text-sm text-slate-400">
-          <Clock className="w-4 h-4 text-orange-400" />
-          <span>{getTimeRemaining(challenge.endDate)}</span>
-        </div>
-      </div>
-
-      {challenge.rewards?.points > 0 && (
-        <div className="mb-4 p-3 bg-orange-900/20 border border-orange-700 rounded-lg">
-          <div className="flex items-center gap-2 text-sm">
-            <Trophy className="w-4 h-4 text-yellow-400" />
-            <span className="text-orange-300">
-              Rewards: {challenge.rewards.points} points
-              {challenge.rewards.badge && ` + ${challenge.rewards.badge} badge`}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {showStartButton && challenge.userStatus === 'not-started' && (
-        <button
-          onClick={() => handleStartChallenge(challenge._id)}
-          className="btn-primary w-full flex items-center justify-center gap-2"
-        >
-          <Play className="w-4 h-4" />
-          Start Challenge
-        </button>
-      )}
-
-      {challenge.userStatus === 'in-progress' && (
-        <button
-          onClick={() => navigate(`/match/solo?problemId=${challenge.problem._id}&challengeId=${challenge._id}`)}
-          className="w-full px-4 py-2 bg-yellow-600 hover:bg-yellow-700 rounded-lg transition flex items-center justify-center gap-2"
-        >
-          <Play className="w-4 h-4" />
-          Continue Challenge
-        </button>
-      )}
-
-      {challenge.userStatus === 'completed' && challenge.userScore !== undefined && (
-        <div className="p-3 bg-green-900/20 border border-green-700 rounded-lg">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-green-300">Your Score: {challenge.userScore}/100</span>
-            <span className="text-slate-400">
-              Completed {new Date(challenge.userCompletedAt).toLocaleDateString()}
-            </span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  // Counts by difficulty
+  const counts = useMemo(() => {
+    return {
+      all: problems.length,
+      easy: problems.filter(p => p.difficulty === 'Easy').length,
+      medium: problems.filter(p => p.difficulty === 'Medium').length,
+      hard: problems.filter(p => p.difficulty === 'Hard').length
+    };
+  }, [problems]);
 
   return (
-    <div className="min-h-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition-colors">
-      <header className="glass border-b border-gray-200 dark:border-slate-700 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
+    <div className="min-h-screen bg-gray-50 dark:bg-dark-950 text-gray-900 dark:text-gray-100 flex flex-col">
+      {/* Standard App Header matching screenshot */}
+      <header className="bg-white dark:bg-dark-900 border-b border-gray-200 dark:border-dark-800 sticky top-0 z-50 shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
             <button
               onClick={() => navigate('/')}
-              className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-lg transition"
+              className="p-2 hover:bg-gray-100 dark:hover:bg-dark-800 rounded-lg transition"
+              title="Back"
             >
-              <ArrowLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
+              <ChevronLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
             </button>
-            <div>
-              <h1 className="text-2xl font-bold gradient-text">Challenges</h1>
-              <p className="text-sm text-slate-400">Complete challenges to earn rewards</p>
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 bg-gray-900 dark:bg-white rounded-lg">
+                <Code2 className="w-5 h-5 text-white dark:text-gray-900" />
+              </div>
+              <h1 className="text-xl font-semibold text-gray-900 dark:text-white">Challenges</h1>
             </div>
           </div>
           <GuestHeader />
         </div>
       </header>
 
-      {/* Tabs */}
-      <div className="border-b border-slate-700 px-6">
-        <div className="max-w-7xl mx-auto flex gap-8">
-          <button
-            onClick={() => setActiveTab('active')}
-            className={`py-4 px-2 font-semibold border-b-2 transition ${
-              activeTab === 'active'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-slate-400 hover:text-slate-300'
-            }`}
-          >
-            Active ({activeChallenges.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('upcoming')}
-            className={`py-4 px-2 font-semibold border-b-2 transition ${
-              activeTab === 'upcoming'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-slate-400 hover:text-slate-300'
-            }`}
-          >
-            Upcoming ({upcomingChallenges.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('completed')}
-            className={`py-4 px-2 font-semibold border-b-2 transition ${
-              activeTab === 'completed'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-slate-400 hover:text-slate-300'
-            }`}
-          >
-            Completed ({completedChallenges.length})
-          </button>
-        </div>
-      </div>
+      {/* Main Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {/* Filter Controls Toolbar */}
+        <div className="mb-6 space-y-3">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+            {/* Search Input */}
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-gray-400 dark:text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search CP problems by title or topic..."
+                className="w-full pl-10 pr-9 py-2 bg-white dark:bg-dark-900 border border-gray-200 dark:border-dark-800 rounded-lg text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-yellow-500/20 focus:border-yellow-500 transition"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-yellow-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
 
-      {/* Content */}
-      <div className="max-w-7xl mx-auto px-6 py-8">
+            {/* Difficulty Filter Chips */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+              {[
+                { id: 'All', label: 'All', count: counts.all, color: 'text-gray-600 dark:text-gray-400' },
+                { id: 'Easy', label: 'Easy', count: counts.easy, color: 'text-green-600 dark:text-green-400' },
+                { id: 'Medium', label: 'Medium', count: counts.medium, color: 'text-yellow-600 dark:text-yellow-400' },
+                { id: 'Hard', label: 'Hard', count: counts.hard, color: 'text-red-600 dark:text-red-400' }
+              ].map(diff => (
+                <button
+                  key={diff.id}
+                  onClick={() => setSelectedDifficulty(diff.id)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 border whitespace-nowrap ${
+                    selectedDifficulty === diff.id
+                      ? 'bg-yellow-500 hover:bg-yellow-400 border-yellow-500 text-gray-950 font-bold shadow-sm'
+                      : 'bg-white dark:bg-dark-900 border-gray-200 dark:border-dark-800 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:border-gray-300 dark:hover:border-dark-700'
+                  }`}
+                >
+                  <span>{diff.label}</span>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                    selectedDifficulty === diff.id
+                      ? 'bg-yellow-600/30 text-gray-950 font-bold'
+                      : 'bg-gray-100 dark:bg-dark-800 ' + diff.color
+                  }`}>
+                    {diff.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Topic Tags Scrollbar */}
+          {allTags.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto py-1 scrollbar-thin scrollbar-thumb-gray-300 dark:scrollbar-thumb-dark-800">
+              <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1 pl-1 pr-2 whitespace-nowrap">
+                <Filter className="w-3 h-3 text-yellow-500" /> Topic:
+              </span>
+              {allTags.map(tag => (
+                <button
+                  key={tag}
+                  onClick={() => setSelectedTag(tag)}
+                  className={`px-2.5 py-1 rounded-md text-xs transition whitespace-nowrap ${
+                    selectedTag === tag
+                      ? 'bg-yellow-500/10 text-yellow-700 dark:text-yellow-400 border border-yellow-500/30 font-semibold'
+                      : 'bg-white dark:bg-dark-900 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white border border-gray-200 dark:border-dark-800 hover:bg-gray-50 dark:hover:bg-dark-800'
+                  }`}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Problems List */}
         {loading ? (
-          <div className="text-center py-12">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-500 mx-auto"></div>
-            <p className="text-slate-400 mt-4">Loading challenges...</p>
+          <div className="space-y-3 py-6">
+            {[1, 2, 3, 4, 5, 6].map(i => (
+              <div key={i} className="h-16 bg-white dark:bg-dark-900 border border-gray-200 dark:border-dark-800 rounded-lg animate-pulse" />
+            ))}
+          </div>
+        ) : filteredProblems.length === 0 ? (
+          <div className="text-center py-16 bg-white dark:bg-dark-900 border border-gray-200 dark:border-dark-800 rounded-xl p-8">
+            <Code2 className="w-12 h-12 text-gray-400 dark:text-gray-600 mx-auto mb-3" />
+            <h3 className="text-base font-semibold text-gray-900 dark:text-white">No CP Problems Match Your Filters</h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 max-w-sm mx-auto">
+              Try adjusting your search keywords or switching difficulty filters.
+            </p>
+            <button
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedDifficulty('All');
+                setSelectedTag('All');
+              }}
+              className="mt-4 px-4 py-2 bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-400 hover:to-amber-400 text-gray-950 font-bold text-xs rounded-lg transition shadow-sm"
+            >
+              Reset All Filters
+            </button>
           </div>
         ) : (
-          <div className="space-y-4">
-            {activeTab === 'active' && (
-              <>
-                {activeChallenges.length === 0 ? (
-                  <div className="text-center py-12 text-slate-400">
-                    <Trophy className="w-16 h-16 mx-auto mb-4 opacity-50" />
-                    <p>No active challenges at the moment</p>
-                  </div>
-                ) : (
-                  activeChallenges.map(challenge => renderChallengeCard(challenge, true))
-                )}
-              </>
-            )}
+          <div className="space-y-2">
+            {filteredProblems.map((problem, index) => {
+              const diffBadge = 
+                problem.difficulty === 'Easy' ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 border-green-200 dark:border-green-800/40' :
+                problem.difficulty === 'Medium' ? 'bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 border-yellow-200 dark:border-yellow-800/40' :
+                'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 border-red-200 dark:border-red-800/40';
 
-            {activeTab === 'upcoming' && (
-              <>
-                {upcomingChallenges.length === 0 ? (
-                  <div className="text-center py-12 text-slate-400">
-                    <Calendar className="w-16 h-16 mx-auto mb-4 opacity-50" />
-                    <p>No upcoming challenges</p>
-                  </div>
-                ) : (
-                  upcomingChallenges.map(challenge => renderChallengeCard(challenge, false))
-                )}
-              </>
-            )}
+              return (
+                <div
+                  key={problem._id}
+                  onClick={() => navigate(`/problem/${problem._id}`)}
+                  className="group bg-white dark:bg-dark-900 hover:border-yellow-500/60 dark:hover:border-yellow-500/60 border border-gray-200 dark:border-dark-800 rounded-lg p-3.5 sm:p-4 transition-all duration-200 cursor-pointer flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5 shadow-sm hover:shadow-md"
+                >
+                  <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                    {/* Index Number */}
+                    <div className="w-7 h-7 rounded-md bg-gray-100 dark:bg-dark-800 border border-gray-200 dark:border-dark-700 text-gray-600 dark:text-gray-400 text-xs font-bold flex items-center justify-center shrink-0 group-hover:text-yellow-600 dark:group-hover:text-yellow-400 group-hover:border-yellow-500/40 transition">
+                      {index + 1}
+                    </div>
 
-            {activeTab === 'completed' && (
-              <>
-                {completedChallenges.length === 0 ? (
-                  <div className="text-center py-12 text-slate-400">
-                    <CheckCircle className="w-16 h-16 mx-auto mb-4 opacity-50" />
-                    <p>You haven't completed any challenges yet</p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
+                        <h3 className="text-sm sm:text-base font-bold text-gray-900 dark:text-white group-hover:text-yellow-600 dark:group-hover:text-yellow-400 transition truncate">
+                          {problem.title}
+                        </h3>
+
+                        {/* Difficulty Badge */}
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${diffBadge}`}>
+                          {problem.difficulty}
+                        </span>
+
+                        {/* Solved Status */}
+                        {problem.solved && (
+                          <span className="px-2 py-0.5 bg-green-100 dark:bg-green-900/30 border border-green-200 dark:border-green-800/40 text-green-700 dark:text-green-400 rounded text-[11px] font-semibold flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Solved
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Problem Description Preview */}
+                      <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-1 mb-1.5">
+                        {problem.description?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}
+                      </p>
+
+                      {/* Algorithmic Tags */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(problem.tags || []).map(tag => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 bg-gray-100 dark:bg-dark-800 text-gray-600 dark:text-gray-400 text-[10px] rounded font-medium border border-gray-200 dark:border-dark-700"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                ) : (
-                  completedChallenges.map(challenge => renderChallengeCard(challenge, false))
-                )}
-              </>
-            )}
+
+                  {/* Action Button */}
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/problem/${problem._id}`);
+                      }}
+                      className="px-3.5 py-1.5 bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-400 hover:to-amber-400 text-gray-950 font-bold rounded-lg text-xs transition flex items-center gap-1.5 shadow-sm group-hover:translate-x-0.5"
+                    >
+                      <Code2 className="w-3.5 h-3.5 text-gray-950" />
+                      Solve Challenge
+                      <ChevronRight className="w-3.5 h-3.5 text-gray-950/70" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
-      </div>
+
+        {/* Footer info bar */}
+        {!loading && filteredProblems.length > 0 && (
+          <div className="mt-6 text-center text-xs text-gray-500 dark:text-gray-400">
+            Showing {filteredProblems.length} of {problems.length} Competitive Programming Challenges
+          </div>
+        )}
+      </main>
     </div>
   );
 }
-
