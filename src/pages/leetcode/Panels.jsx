@@ -487,7 +487,7 @@ export function NotesTab({ problemId }) {
 }
 
 /* ─── TestCase Panel (with editable inputs + custom cases + pass/fail badges) ─── */
-export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult, submitResult, activeTab, setActiveTab, customCases, setCustomCases, onAddCase, onRemoveCase }) {
+export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult, submitResult, activeTab, setActiveTab, customCases, setCustomCases, onAddCase, onRemoveCase, onCloneCase }) {
   const allCases = [...(testCases || []), ...(customCases || [])];
   const activeResult = submitResult || runResult;
   const result = activeTab === 'result' ? activeResult : null;
@@ -538,18 +538,43 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
             </div>
             {allCases[activeCase] && (
               <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10px] text-slate-500 dark:text-slate-400 font-medium uppercase tracking-wider">Input (JSON Args)</label>
+                  {activeCase < (testCases || []).length && onCloneCase && (
+                    <button
+                      onClick={() => onCloneCase(allCases[activeCase])}
+                      className="text-[11px] font-semibold text-orange-500 hover:text-orange-400 transition"
+                    >
+                      + Clone &amp; Edit
+                    </button>
+                  )}
+                </div>
                 <div>
-                  <label className="text-[10px] text-slate-500 dark:text-slate-400 font-medium uppercase tracking-wider">Input</label>
                   {activeCase >= (testCases || []).length ? (
                     <textarea value={allCases[activeCase].input || ''} onChange={e => handleInputChange(activeCase, e.target.value)}
-                      className="mt-1 w-full bg-white dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-800 dark:text-[#eff1f6cc] outline-none border border-slate-300 dark:border-[#3c3c3c] focus:border-[#ffa116] transition resize-none" rows={3} placeholder="Enter input..." />
+                      className="mt-1 w-full bg-white dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-800 dark:text-[#eff1f6cc] outline-none border border-slate-300 dark:border-[#3c3c3c] focus:border-[#ffa116] transition resize-none" rows={3} placeholder='Enter JSON args e.g. [[2,7,11,15], 9]' />
                   ) : (
                     <div className="mt-1 bg-slate-100 dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-700 dark:text-[#eff1f6cc] whitespace-pre-wrap break-all border border-slate-200 dark:border-none">{allCases[activeCase].input}</div>
                   )}
                 </div>
                 <div>
                   <label className="text-[10px] text-slate-500 dark:text-slate-400 font-medium uppercase tracking-wider">Expected Output</label>
-                  <div className="mt-1 bg-slate-100 dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-700 dark:text-[#eff1f6cc] whitespace-pre-wrap break-all border border-slate-200 dark:border-none">{allCases[activeCase].expectedOutput || '—'}</div>
+                  {activeCase >= (testCases || []).length ? (
+                    <input
+                      type="text"
+                      value={allCases[activeCase].expectedOutput || ''}
+                      onChange={e => {
+                        const ci = activeCase - (testCases || []).length;
+                        const updated = [...(customCases || [])];
+                        updated[ci] = { ...updated[ci], expectedOutput: e.target.value };
+                        setCustomCases(updated);
+                      }}
+                      placeholder="Optional expected output..."
+                      className="mt-1 w-full bg-white dark:bg-[#282828] rounded-lg px-3 py-2 font-mono text-xs text-slate-800 dark:text-[#eff1f6cc] outline-none border border-slate-300 dark:border-[#3c3c3c] focus:border-[#ffa116] transition"
+                    />
+                  ) : (
+                    <div className="mt-1 bg-slate-100 dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-700 dark:text-[#eff1f6cc] whitespace-pre-wrap break-all border border-slate-200 dark:border-none">{allCases[activeCase].expectedOutput || '—'}</div>
+                  )}
                 </div>
               </div>
             )}
@@ -570,10 +595,14 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
             ) : (
               <div className="space-y-3">
                 <div>
-                  <div className={`text-lg font-semibold ${result.status === 'Accepted' ? 'text-[#2cbb5d]' : 'text-[#ef4743]'}`}>
-                    {result.status === 'Accepted' ? '✓ Accepted' : `✗ ${result.status}`}
+                  <div className={`text-lg font-semibold ${result.status === 'Accepted' ? 'text-[#2cbb5d]' : result.status === 'Executed' ? 'text-sky-500' : 'text-[#ef4743]'}`}>
+                    {result.status === 'Accepted' ? '✓ Accepted' : result.status === 'Executed' ? '▶ Executed' : `✗ ${result.status}`}
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{result.testCasesPassed}/{result.totalTestCases} test cases passed</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    {result.status === 'Executed'
+                      ? `${result.totalTestCases} custom case(s) ran`
+                      : `${result.testCasesPassed}/${result.totalTestCases} test cases passed`}
+                  </div>
                 </div>
 
                 {result.status === 'Accepted' && (
@@ -589,17 +618,43 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
                   </div>
                 )}
 
-                {result.outputs?.map((out, i) => (
-                  <div key={i} className={`p-4 rounded-xl border text-xs ${out.passed ? 'bg-emerald-500/5 border-emerald-500/30' : 'bg-rose-500/5 border-rose-500/30'} relative mb-3 shadow-xs`}>
-                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-200/50 dark:border-white/10">
-                      <div className={`font-bold ${out.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                        {out.passed ? '✓ Test Case' : '✗ Test Case'} {out.testCase}
+                {result.outputs?.map((out, i) => {
+                  const isNeutralCustom = out.isCustom && out.hasExpectedOutput === false && !out.error;
+                  const cardStyle = isNeutralCustom
+                    ? 'bg-sky-500/5 border-sky-500/30'
+                    : out.passed
+                      ? 'bg-emerald-500/5 border-emerald-500/30'
+                      : 'bg-rose-500/5 border-rose-500/30';
+                  const titleStyle = isNeutralCustom
+                    ? 'text-sky-600 dark:text-sky-400'
+                    : out.passed
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400';
+                  const titleLabel = isNeutralCustom
+                    ? `▶ Custom Case ${out.testCase}`
+                    : `${out.passed ? '✓ Test Case' : '✗ Test Case'} ${out.testCase}`;
+
+                  return (
+                  <div key={i} className={`p-4 rounded-xl border text-xs ${cardStyle} relative mb-3 shadow-xs`}>
+                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-200/50 dark:border-white/10 gap-2">
+                      <div className={`font-bold ${titleStyle}`}>
+                        {titleLabel}
                       </div>
-                      {out.isHidden && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/10 text-rose-500 border border-rose-500/20">
-                          Hidden Test Case
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {!out.passed && !out.isHidden && out.input && onCloneCase && (
+                          <button
+                            onClick={() => onCloneCase({ input: out.input, expectedOutput: out.expectedOutput || '' })}
+                            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition"
+                          >
+                            Use as Custom
+                          </button>
+                        )}
+                        {out.isHidden && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/10 text-rose-500 border border-rose-500/20">
+                            Hidden Test Case
+                          </span>
+                        )}
+                      </div>
                     </div>
                     {out.input && (
                       <div className="mb-2">
@@ -614,10 +669,10 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
                           <div className="bg-emerald-500/10 border border-emerald-500/20 p-2 rounded-lg font-mono font-bold text-emerald-700 dark:text-emerald-300 break-all">{out.expectedOutput}</div>
                         </div>
                       )}
-                      {out.actualOutput && (
+                      {out.actualOutput !== undefined && out.actualOutput !== '' && (
                         <div>
-                          <span className={`text-[10px] font-bold uppercase tracking-wider ${out.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'} block mb-0.5`}>Your Output</span>
-                          <div className={`p-2 rounded-lg font-mono font-bold break-all border ${out.passed ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20'}`}>{out.actualOutput}</div>
+                          <span className={`text-[10px] font-bold uppercase tracking-wider ${titleStyle} block mb-0.5`}>Your Output</span>
+                          <div className={`p-2 rounded-lg font-mono font-bold break-all border ${isNeutralCustom ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20' : out.passed ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20'}`}>{out.actualOutput}</div>
                         </div>
                       )}
                     </div>
@@ -629,7 +684,7 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
                     )}
                     {out.error && <div className="mt-2 text-rose-500 font-mono text-[11px] p-2 bg-rose-500/10 rounded-lg border border-rose-500/20 break-all">{out.error}</div>}
                   </div>
-                ))}
+                );})}
 
                 {result.errors?.length > 0 && (
                   <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20">

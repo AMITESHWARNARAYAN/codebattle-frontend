@@ -6,7 +6,7 @@ import { ChevronLeft, Search, ChevronDown, ChevronUp, Building2, ListChecks, Che
 import { toast } from 'react-hot-toast';
 import GuestHeader from '../components/GuestHeader';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
 
 export default function Problems() {
   const navigate = useNavigate();
@@ -56,6 +56,7 @@ export default function Problems() {
       if (selectedStatus) params.set('status', selectedStatus.toLowerCase());
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (sortBy) params.set('sort', sortBy);
+      params.set('isCP', 'false');
       params.set('page', page);
       params.set('limit', 50);
 
@@ -333,19 +334,30 @@ export default function Problems() {
 
             {/* Pagination */}
             {pagination.totalPages > 1 && (
-              <div className="flex items-center justify-center gap-2 mt-6">
+              <div className="flex items-center justify-center gap-1.5 mt-6 flex-wrap">
                 <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1}
                   className="p-2 rounded-lg border border-gray-200 dark:border-dark-700 hover:bg-gray-100 dark:hover:bg-dark-800 disabled:opacity-30 transition">
                   <ChevronLeft className="w-4 h-4 text-gray-600 dark:text-gray-400" />
                 </button>
-                {[...Array(Math.min(5, pagination.totalPages))].map((_, i) => {
-                  const p = i + 1;
-                  return (
-                    <button key={p} onClick={() => setPage(p)} className={`w-9 h-9 rounded-lg text-sm font-medium transition ${page === p ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900' : 'hover:bg-gray-100 dark:hover:bg-dark-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-dark-700'}`}>
-                      {p}
-                    </button>
+                {(() => {
+                  const total = pagination.totalPages;
+                  const pages = new Set([1, total, page - 1, page, page + 1].filter(p => p >= 1 && p <= total));
+                  const sorted = Array.from(pages).sort((a, b) => a - b);
+                  const items = [];
+                  sorted.forEach((p, idx) => {
+                    if (idx > 0 && p - sorted[idx - 1] > 1) items.push(`ellipsis-${p}`);
+                    items.push(p);
+                  });
+                  return items.map(item =>
+                    typeof item === 'string' ? (
+                      <span key={item} className="px-2 text-sm text-gray-400 select-none">…</span>
+                    ) : (
+                      <button key={item} onClick={() => setPage(item)} className={`w-9 h-9 rounded-lg text-sm font-medium transition ${page === item ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900' : 'hover:bg-gray-100 dark:hover:bg-dark-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-dark-700'}`}>
+                        {item}
+                      </button>
+                    )
                   );
-                })}
+                })()}
                 <button onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))} disabled={page >= pagination.totalPages}
                   className="p-2 rounded-lg border border-gray-200 dark:border-dark-700 hover:bg-gray-100 dark:hover:bg-dark-800 disabled:opacity-30 transition">
                   <ChevronRight className="w-4 h-4 text-gray-600 dark:text-gray-400" />

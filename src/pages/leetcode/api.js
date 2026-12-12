@@ -10,6 +10,25 @@ export async function fetchProblem(problemId, token) {
   return res.json();
 }
 
+export async function fetchEditorData(problemId, token) {
+  const res = await fetch(`${API_URL}/problems/${problemId}/editor-data`, {
+    headers: { ...authHeader(token) }
+  });
+  if (!res.ok) throw new Error('Failed to fetch problem');
+  return res.json();
+}
+
+export async function checkSyntax(code, language, token, signal) {
+  const res = await fetch(`${API_URL}/judge/syntax-check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeader(token) },
+    body: JSON.stringify({ code, language }),
+    signal,
+  });
+  if (!res.ok) return { valid: true };
+  return res.json();
+}
+
 export async function fetchMetadata(problemId, token) {
   if (!token) return null;
   const res = await fetch(`${API_URL}/problem-metadata/${problemId}/user-preferences`, {

@@ -5,7 +5,7 @@ import Editor from '@monaco-editor/react';
 import { toast } from 'react-hot-toast';
 import { LANGUAGES, DEFAULT_CODE } from './constants';
 import * as api from './api';
-import { DescriptionTab, EditorialTab, SolutionsTab, SubmissionsTab, TestCasePanel, Confetti, ShortcutsModal, NotesTab } from './Panels';
+import { Skeleton, DescriptionTab, EditorialTab, SolutionsTab, SubmissionsTab, TestCasePanel, Confetti, ShortcutsModal, NotesTab } from './Panels';
 import { useThemeStore } from '../../store/themeStore';
 
 // Error Boundary
@@ -91,9 +91,14 @@ function LeetCodeEditorInner() {
   const [unlockedHints, setUnlockedHints] = useState([]);
   const [similarProblems, setSimilarProblems] = useState([]);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [notFound, setNotFound] = useState(false);
 
   const [elapsed, setElapsed] = useState(0);
   const timerRef = useRef(null);
+  const actionsRef = useRef({});
+  const syntaxAbortRef = useRef(null);
+  const loadedProblemIdRef = useRef(null);
 
   // Persist layout
   useEffect(() => { localStorage.setItem('lc_lw', leftWidth); }, [leftWidth]);
@@ -102,45 +107,131 @@ function LeetCodeEditorInner() {
   useEffect(() => { localStorage.setItem('lc_lang', language); }, [language]);
   useEffect(() => { localStorage.setItem('lc_ww', wordWrap); }, [wordWrap]);
 
-  // Fetch problem
+  // Fetch problem + editor bootstrap data in a single roundtrip
   useEffect(() => {
     if (!problemId) return;
+    let cancelled = false;
+
     setLoading(true);
-    setRunResult(null); setSubmitResult(null); setShowConfetti(false);
+    setNotFound(false);
+    setRunResult(null);
+    setSubmitResult(null);
+    setShowConfetti(false);
+    setCustomCases([]);
+    setActiveTestCase(0);
+    setBottomTab('testcase');
+    setUnlockedHints([]);
+    setEditorial(null);
+    setSyntaxErrors([]);
+    loadedProblemIdRef.current = null;
+
     (async () => {
       try {
-        const p = problem && problem._id === problemId ? problem : await api.fetchProblem(problemId, token);
-        setProblem(p);
-        const draft = await api.fetchDraft(problemId, token).catch(() => null);
-        if (draft) { setCode(draft.code); setLanguage(draft.language); }
-        else { setCode(p.functionSignature?.[language] || DEFAULT_CODE[language] || ''); }
-        api.fetchMetadata(problemId, token).then(m => { if (m) { setLiked(m.liked); setDisliked(m.disliked); setBookmarked(m.bookmarked); setLikeCount(m.likes || 0); setDislikeCount(m.dislikes || 0); } });
-        api.fetchSubmissions(problemId, token).then(setSubmissions);
-        api.fetchDiscussions(problemId, token).then(setDiscussions);
-        api.fetchHints(problemId, token).then(setHints).catch(() => { });
-        api.fetchFullMetadata(problemId, token).then(m => { if (m?.similarProblems) setSimilarProblems(m.similarProblems); }).catch(() => { });
-      } catch (e) { toast.error('Failed to load problem'); navigate('/problems'); }
-      finally { setLoading(false); }
-    })();
-  }, [problemId]);
+        const data = await api.fetchEditorData(problemId, token);
+        if (cancelled) return;
 
-  // Language change
+        const p = data.problem;
+        setProblem(p);
+        loadedProblemIdRef.current = p._id;
+
+        const targetLang = data.draft?.language || language;
+        if (data.draft?.language && data.draft.language !== language) {
+          setLanguage(data.draft.language);
+        }
+        const savedLocal = localStorage.getItem(`code_${p._id}_${targetLang}`);
+        const initialCode = data.draft?.code || savedLocal || p.functionSignature?.[targetLang] || DEFAULT_CODE[targetLang] || '';
+        setCode(initialCode);
+
+        if (data.userPreferences) {
+          setLiked(data.userPreferences.liked);
+          setDisliked(data.userPreferences.disliked);
+          setBookmarked(data.userPreferences.bookmarked);
+          setLikeCount(data.userPreferences.likes || 0);
+          setDislikeCount(data.userPreferences.dislikes || 0);
+        }
+        if (Array.isArray(data.hints)) setHints(data.hints);
+        if (Array.isArray(data.similarProblems)) setSimilarProblems(data.similarProblems);
+
+        // Non-blocking secondary fetches
+        api.fetchSubmissions(p._id, token).then((subs) => { if (!cancelled) setSubmissions(subs); });
+        api.fetchDiscussions(p._id, token).then((disc) => { if (!cancelled) setDiscussions(disc); });
+      } catch (e) {
+        if (cancelled) return;
+        setNotFound(true);
+        toast.error('Failed to load problem');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [problemId, token]);
+
+  // Language change (only after current problem has loaded)
   useEffect(() => {
-    if (!problem) return;
-    const saved = localStorage.getItem(`code_${problemId}_${language}`);
+    if (!problem || loadedProblemIdRef.current !== problem._id) return;
+    const saved = localStorage.getItem(`code_${problem._id}_${language}`) || localStorage.getItem(`code_${problemId}_${language}`);
     if (saved) { setCode(saved); return; }
     setCode(problem.functionSignature?.[language] || DEFAULT_CODE[language] || '');
   }, [language]);
 
   // Auto-save
   useEffect(() => {
-    if (!code || !problemId) return;
+    if (!code || !problem?._id) return;
     const t = setTimeout(() => {
-      localStorage.setItem(`code_${problemId}_${language}`, code);
-      api.saveDraft(problemId, code, language, token).catch(() => { });
+      localStorage.setItem(`code_${problem._id}_${language}`, code);
+      api.saveDraft(problem._id, code, language, token).catch(() => { });
     }, 3000);
     return () => clearTimeout(t);
-  }, [code, problemId, language]);
+  }, [code, problem?._id, language, token]);
+
+  // Debounced live syntax checking for compiled/interpreted backend languages
+  useEffect(() => {
+    if (!code || code.trim().length < 5 || language === 'javascript') {
+      if (monacoRef.current && editorRef.current?.getModel()) {
+        monacoRef.current.editor.setModelMarkers(editorRef.current.getModel(), 'syntax', []);
+      }
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      syntaxAbortRef.current?.abort();
+      const controller = new AbortController();
+      syntaxAbortRef.current = controller;
+
+      try {
+        const res = await api.checkSyntax(code, language, token, controller.signal);
+        if (!monacoRef.current || !editorRef.current) return;
+        const model = editorRef.current.getModel();
+        if (!model) return;
+
+        if (res.valid || !res.errors?.length) {
+          monacoRef.current.editor.setModelMarkers(model, 'syntax', []);
+        } else {
+          const markers = res.errors
+            .filter((err) => err.line >= 1 && err.line <= model.getLineCount())
+            .map((err) => ({
+              startLineNumber: err.line,
+              startColumn: err.column || 1,
+              endLineNumber: err.line,
+              endColumn: model.getLineMaxColumn(err.line),
+              message: err.message || 'Syntax error',
+              severity: err.severity === 'warning'
+                ? monacoRef.current.MarkerSeverity.Warning
+                : monacoRef.current.MarkerSeverity.Error,
+            }));
+          monacoRef.current.editor.setModelMarkers(model, 'syntax', markers);
+        }
+      } catch {
+        // Ignore aborted or transient syntax checks
+      }
+    }, 900);
+
+    return () => {
+      clearTimeout(timer);
+      syntaxAbortRef.current?.abort();
+    };
+  }, [code, language, token]);
 
   // Timer
   useEffect(() => {
@@ -149,14 +240,15 @@ function LeetCodeEditorInner() {
     return () => clearInterval(timerRef.current);
   }, [problemId]);
 
-  // Keyboard shortcuts
+  // Stable global keyboard shortcuts (never re-binds on every keystroke)
   useEffect(() => {
     const handler = (e) => {
-      if (e.key === '?' && !e.ctrlKey && !e.metaKey && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.classList?.contains('monaco-mouse-cursor-text')) {
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && document.activeElement?.tagName !== 'TEXTAREA' && document.activeElement?.tagName !== 'INPUT' && !document.activeElement?.classList?.contains('monaco-mouse-cursor-text')) {
         e.preventDefault(); setShowShortcuts(s => !s); return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault(); e.shiftKey ? handleSubmit() : handleRun();
+        e.preventDefault();
+        e.shiftKey ? actionsRef.current.handleSubmit?.() : actionsRef.current.handleRun?.();
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); toast.success('Draft saved'); }
       if ((e.ctrlKey || e.metaKey) && e.key === ']') { e.preventDefault(); setFontSize(f => Math.min(22, f + 1)); }
@@ -164,7 +256,7 @@ function LeetCodeEditorInner() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [code, language, problemId, running, submitting]);
+  }, []);
 
   // ═══ Monaco Editor Configuration ═══
   const handleEditorWillMount = (monaco) => {
@@ -245,14 +337,21 @@ function LeetCodeEditorInner() {
 
   // Run ALL visible test cases (batch)
   const handleRun = async () => {
-    if (running || submitting) return;
+    if (running || submitting || !problem?._id) return;
     if (!code.trim() || code.trim().length < 5) { toast.error('Code too short'); return; }
     setRunning(true); setBottomTab('result'); setShowConsole(true);
     try {
       const r = await api.runCodeBatch(code, language, problem._id, token, customCases);
-      setRunResult({ ...r, status: r.testCasesPassed === r.totalTestCases && !r.errors?.length ? 'Accepted' : (r.status || 'Wrong Answer') });
-      updateEditorMarkers(r.errors || (r.status?.toLowerCase().includes('error') ? [r.compile_output || r.status] : []));
-      toast[r.testCasesPassed === r.totalTestCases ? 'success' : 'error'](r.testCasesPassed === r.totalTestCases ? '✓ All cases passed!' : `✗ ${r.testCasesPassed}/${r.totalTestCases} passed`);
+      const computedStatus = r.status || (r.testCasesPassed === r.totalTestCases && !r.errors?.length ? 'Accepted' : 'Wrong Answer');
+      setRunResult({ ...r, status: computedStatus });
+      updateEditorMarkers(r.errors || (computedStatus.toLowerCase().includes('error') ? [r.compile_output || computedStatus] : []));
+      if (computedStatus === 'Executed') {
+        toast.success(`▶ Ran ${r.totalTestCases} custom case(s)`);
+      } else if (computedStatus === 'Accepted' || (r.testCasesPassed === r.totalTestCases && !r.errors?.length)) {
+        toast.success('✓ All cases passed!');
+      } else {
+        toast.error(`✗ ${r.testCasesPassed}/${r.totalTestCases} passed`);
+      }
     } catch (e) { 
       toast.error(e.message); 
       setRunResult({ status: e.message, testCasesPassed: 0, totalTestCases: 0, outputs: [], errors: [e.message] }); 
@@ -262,7 +361,7 @@ function LeetCodeEditorInner() {
   };
 
   const handleSubmit = async () => {
-    if (running || submitting) return;
+    if (running || submitting || !problem?._id) return;
     if (!code.trim() || code.trim().length < 5) { toast.error('Code too short'); return; }
     setSubmitting(true); setBottomTab('result'); setShowConsole(true);
     try {
@@ -281,7 +380,7 @@ function LeetCodeEditorInner() {
         toast.error(`✗ ${r.status}: ${r.testCasesPassed}/${r.totalTestCases} passed`);
       }
       if (token) {
-        api.fetchSubmissions(problemId, token).then(setSubmissions);
+        api.fetchSubmissions(problem._id, token).then(setSubmissions);
       }
     } catch (e) { 
       toast.error(e.message); 
@@ -289,6 +388,8 @@ function LeetCodeEditorInner() {
     }
     finally { setSubmitting(false); }
   };
+
+  actionsRef.current = { handleRun, handleSubmit };
 
   const handleLike = async () => { try { const r = await api.toggleLike(problem._id, token); setLiked(r.liked); setLikeCount(r.likes); setDisliked(false); setDislikeCount(r.dislikes); } catch { } };
   const handleDislike = async () => { try { const r = await api.toggleDislike(problem._id, token); setDisliked(r.disliked); setDislikeCount(r.dislikes); setLiked(false); setLikeCount(r.likes); } catch { } };
@@ -298,21 +399,64 @@ function LeetCodeEditorInner() {
   const goPrev = async () => { const p = await api.fetchPrevProblem(problemId, token); if (p) navigate(`/problem/${p._id}`); else toast.error('No previous problem'); };
   const goNext = async () => { const p = await api.fetchNextProblem(problemId, token); if (p) navigate(`/problem/${p._id}`); else toast.error('No next problem'); };
   const onViewCode = (sub) => { if (sub.code) { setCode(sub.code); setLanguage(sub.language || language); toast.success('Code loaded from submission'); } else { api.fetchSubmissionById(sub._id, token).then(s => { if (s?.code) { setCode(s.code); setLanguage(s.language || language); toast.success('Code loaded'); } else toast.error('Code not available'); }); } };
-  const onAddCase = () => { setCustomCases(c => [...c, { input: '', expectedOutput: '' }]); setActiveTestCase((problem?.testCases?.filter(t => !t.isHidden)?.length || 0) + customCases.length); };
+  const onAddCase = () => {
+    const nextIdx = (problem?.testCases?.filter(t => !t.isHidden)?.length || 0) + customCases.length;
+    setCustomCases(c => [...c, { input: '', expectedOutput: '' }]);
+    setActiveTestCase(nextIdx);
+    setBottomTab('testcase');
+    setShowConsole(true);
+  };
+  const onCloneCase = (tc) => {
+    const nextIdx = (problem?.testCases?.filter(t => !t.isHidden)?.length || 0) + customCases.length;
+    setCustomCases(c => [...c, { input: tc.input || '', expectedOutput: tc.expectedOutput || '' }]);
+    setActiveTestCase(nextIdx);
+    setBottomTab('testcase');
+    setShowConsole(true);
+  };
   const onRemoveCase = (i) => { setCustomCases(c => c.filter((_, j) => j !== i)); setActiveTestCase(0); };
 
-  // Resizers
+  // 60fps RAF-throttled Resizers
   const startHResize = (e) => {
     const startX = e.clientX, startW = leftWidth;
-    const onMove = (e) => setLeftWidth(Math.max(25, Math.min(70, startW + ((e.clientX - startX) / window.innerWidth) * 100)));
-    const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); document.body.style.cssText = ''; };
+    let rafId = null;
+    setIsDragging(true);
+    const onMove = (ev) => {
+      if (rafId) return;
+      const clientX = ev.clientX;
+      rafId = requestAnimationFrame(() => {
+        setLeftWidth(Math.max(25, Math.min(70, startW + ((clientX - startX) / window.innerWidth) * 100)));
+        rafId = null;
+      });
+    };
+    const onUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      setIsDragging(false);
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.style.cssText = '';
+    };
     document.body.style.cssText = 'cursor:col-resize;user-select:none';
     document.addEventListener('mousemove', onMove); document.addEventListener('mouseup', onUp);
   };
   const startVResize = (e) => {
     const startY = e.clientY, startH = editorHeight, container = e.target.parentElement;
-    const onMove = (e) => setEditorHeight(Math.max(20, Math.min(85, startH + ((e.clientY - startY) / container.clientHeight) * 100)));
-    const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); document.body.style.cssText = ''; };
+    let rafId = null;
+    setIsDragging(true);
+    const onMove = (ev) => {
+      if (rafId) return;
+      const clientY = ev.clientY;
+      rafId = requestAnimationFrame(() => {
+        setEditorHeight(Math.max(20, Math.min(85, startH + ((clientY - startY) / container.clientHeight) * 100)));
+        rafId = null;
+      });
+    };
+    const onUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      setIsDragging(false);
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.style.cssText = '';
+    };
     document.body.style.cssText = 'cursor:row-resize;user-select:none';
     document.addEventListener('mousemove', onMove); document.addEventListener('mouseup', onUp);
   };
@@ -333,10 +477,9 @@ function LeetCodeEditorInner() {
     { id: 'notes', label: 'Notes' },
   ];
 
-  if (loading) return <div className="h-screen bg-slate-100 dark:bg-[#1a1a2e] flex items-center justify-center"><div className="w-6 h-6 border-2 border-slate-300 dark:border-[#3c3c3c] border-t-[#2cbb5d] rounded-full animate-spin" /></div>;
-  if (!problem) return <div className="h-screen bg-slate-100 dark:bg-[#1a1a2e] flex items-center justify-center text-center"><p className="text-[#ef4743] mb-3">Problem not found</p><button onClick={() => navigate('/problems')} className="px-4 py-2 bg-[#2cbb5d] text-white rounded-lg text-sm">Go Back</button></div>;
+  if (notFound && !loading) return <div className="h-screen bg-slate-100 dark:bg-[#1a1a2e] flex items-center justify-center text-center"><div><p className="text-[#ef4743] mb-3">Problem not found</p><button onClick={() => navigate('/problems')} className="px-4 py-2 bg-[#2cbb5d] text-white rounded-lg text-sm">Go Back</button></div></div>;
 
-  const visibleTestCases = (problem.testCases || []).filter(tc => !tc.isHidden);
+  const visibleTestCases = (problem?.testCases || []).filter(tc => !tc.isHidden);
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 dark:bg-[#1a1a2e] text-slate-800 dark:text-[#eff1f6] overflow-hidden select-none" style={{ fontFamily: "-apple-system,BlinkMacSystemFont,'Inter',sans-serif" }}>
@@ -353,7 +496,7 @@ function LeetCodeEditorInner() {
           <button onClick={goPrev} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition"><svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg></button>
           <button onClick={goNext} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition"><svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6" /></svg></button>
         </div>
-        <span className="text-sm font-medium truncate max-w-[300px] text-slate-800 dark:text-white">{problem.title}</span>
+        <span className="text-sm font-medium truncate max-w-[300px] text-slate-800 dark:text-white">{problem?.title || 'Loading...'}</span>
         <div className="flex-1" />
         <button onClick={toggleTheme} className="p-1.5 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition" title="Toggle Theme">
           {isDark ? (
@@ -398,11 +541,11 @@ function LeetCodeEditorInner() {
       </nav>
 
       {/* MAIN */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
         {/* LEFT */}
         {!isZen && (
           <>
-            <div className="flex flex-col overflow-hidden bg-white dark:bg-[#282828] border-r border-slate-300 dark:border-none min-w-0" style={{ width: `${leftWidth}%` }}>
+            <div className="lc-left-pane flex flex-col overflow-hidden bg-white dark:bg-[#282828] border-b md:border-b-0 md:border-r border-slate-300 dark:border-none min-w-0 h-[42%] md:h-auto" style={{ '--left-w': `${leftWidth}%` }}>
               <div className="flex border-b border-slate-300 dark:border-[#3c3c3c] bg-slate-200 dark:bg-slate-900 overflow-x-auto flex-shrink-0">
                 {TABS.map(t => (
                   <button key={t.id} onClick={() => setLeftTab(t.id)} className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition flex items-center gap-1.5 ${leftTab === t.id ? 'border-slate-800 dark:border-white text-slate-800 dark:text-white' : 'border-transparent text-slate-500 dark:text-[#eff1f680] hover:text-slate-800 dark:hover:text-[#eff1f6a0]'}`}>
@@ -412,7 +555,7 @@ function LeetCodeEditorInner() {
                 ))}
               </div>
               <div className="flex-1 overflow-y-auto lc-scroll">
-                {leftTab === 'description' && <DescriptionTab problem={problem} liked={liked} disliked={disliked} likeCount={likeCount} dislikeCount={dislikeCount} bookmarked={bookmarked} onLike={handleLike} onDislike={handleDislike} onBookmark={handleBookmark} hints={hints} unlockedHints={unlockedHints} onUnlockHint={i => setUnlockedHints(p => [...new Set([...p, i])])} similarProblems={similarProblems} onNavigate={id => navigate(`/problem/${id}`)} loading={loading} />}
+                {leftTab === 'description' && (problem ? <DescriptionTab problem={problem} liked={liked} disliked={disliked} likeCount={likeCount} dislikeCount={dislikeCount} bookmarked={bookmarked} onLike={handleLike} onDislike={handleDislike} onBookmark={handleBookmark} hints={hints} unlockedHints={unlockedHints} onUnlockHint={i => setUnlockedHints(p => [...new Set([...p, i])])} similarProblems={similarProblems} onNavigate={id => navigate(`/problem/${id}`)} loading={loading} /> : <Skeleton lines={12} />)}
                 {leftTab === 'editorial' && <EditorialTab editorial={editorial} loading={editorialLoading} onLoad={handleLoadEditorial} />}
                 {leftTab === 'solutions' && <SolutionsTab discussions={discussions} discussionCount={discussions.length} />}
                 {leftTab === 'submissions' && <SubmissionsTab submissions={submissions} onViewCode={onViewCode} />}
@@ -421,7 +564,7 @@ function LeetCodeEditorInner() {
             </div>
 
             {/* H-RESIZE */}
-            <div className="w-[5px] flex-shrink-0 cursor-col-resize bg-[#1a1a2e] hover:bg-[#ffa11640] active:bg-[#ffa11660] transition-colors" onMouseDown={startHResize} />
+            <div className="hidden md:block w-[5px] flex-shrink-0 cursor-col-resize bg-[#1a1a2e] hover:bg-[#ffa11640] active:bg-[#ffa11660] transition-colors" onMouseDown={startHResize} />
           </>
         )}
 
@@ -459,7 +602,7 @@ function LeetCodeEditorInner() {
 
           {/* Editor + TestCase */}
           <div className="flex-1 flex flex-col overflow-hidden">
-            <div style={{ height: showConsole ? `${editorHeight}%` : '100%' }} className="overflow-hidden">
+            <div style={{ height: showConsole ? `${editorHeight}%` : '100%' }} className={`overflow-hidden ${isDragging ? 'pointer-events-none' : ''}`}>
               <Editor beforeMount={handleEditorWillMount} onMount={handleEditorDidMount} height="100%" language={language === 'cpp' ? 'cpp' : language} value={code} onChange={v => setCode(v || '')} theme={isDark ? 'vs-dark' : 'vs'}
                 options={{ minimap: { enabled: false }, fontSize, fontFamily: "'Fira Code','Consolas',monospace", fontLigatures: true, lineNumbers: 'on', scrollBeyondLastLine: false, automaticLayout: true, padding: { top: 12, bottom: 12 }, tabSize: language === 'python' ? 4 : 2, bracketPairColorization: { enabled: true }, smoothScrolling: true, cursorBlinking: 'smooth', renderLineHighlight: 'line', wordWrap: wordWrap }}
               />
@@ -468,7 +611,7 @@ function LeetCodeEditorInner() {
               <>
                 <div className="h-[5px] flex-shrink-0 cursor-row-resize bg-slate-300 dark:bg-[#1a1a2e] hover:bg-[#ffa11640] active:bg-[#ffa11660] transition-colors" onMouseDown={startVResize} />
                 <div style={{ height: `${100 - editorHeight}%` }} className="overflow-hidden">
-                  <TestCasePanel testCases={visibleTestCases} activeCase={activeTestCase} setActiveCase={setActiveTestCase} runResult={runResult} submitResult={submitResult} activeTab={bottomTab} setActiveTab={setBottomTab} customCases={customCases} setCustomCases={setCustomCases} onAddCase={onAddCase} onRemoveCase={onRemoveCase} />
+                  <TestCasePanel testCases={visibleTestCases} activeCase={activeTestCase} setActiveCase={setActiveTestCase} runResult={runResult} submitResult={submitResult} activeTab={bottomTab} setActiveTab={setBottomTab} customCases={customCases} setCustomCases={setCustomCases} onAddCase={onAddCase} onRemoveCase={onRemoveCase} onCloneCase={onCloneCase} />
                 </div>
               </>
             )}
@@ -486,7 +629,8 @@ function LeetCodeEditorInner() {
 
       <style>{`
         .lc-scroll::-webkit-scrollbar{width:6px}.lc-scroll::-webkit-scrollbar-track{background:transparent}.lc-scroll::-webkit-scrollbar-thumb{background:#ffffff20;border-radius:3px}.lc-scroll::-webkit-scrollbar-thumb:hover{background:#ffffff30}
-        @media(max-width:768px){.lc-scroll{width:100%!important}}
+        @media(min-width:768px){.lc-left-pane{width:var(--left-w)}}
+        @media(max-width:767px){.lc-left-pane{width:100%!important}}
       `}</style>
     </div>
   );

@@ -1,41 +1,48 @@
 import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { AuthGuardProvider } from './contexts/AuthGuardContext';
-import { useEffect } from 'react';
+import { useEffect, lazy, Suspense } from 'react';
 import { useAuthStore } from './store/authStore';
 import { useThemeStore } from './store/themeStore';
 import { useMatchStore } from './store/matchStore';
 import { initSocket, setUserOnline, setUserOffline, onChallengeReceived, onChallengeAccepted } from './utils/socket';
-import { Toaster } from 'react-hot-toast';
-import { toast } from 'react-hot-toast';
+import { Toaster, toast } from 'react-hot-toast';
 
-// Pages
+// Core entry pages (eager)
 import Landing from './pages/Landing';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import VerifyEmail from './pages/VerifyEmail';
 import Dashboard from './pages/Dashboard';
-import CodeEditor from './pages/CodeEditor';
-import SoloPractice from './pages/SoloPractice';
-import Matchmaking from './pages/Matchmaking';
-import FriendChallenge from './pages/FriendChallenge';
-import JoinChallenge from './pages/JoinChallenge';
-import Results from './pages/Results';
-import Leaderboard from './pages/Leaderboard';
-import Profile from './pages/Profile';
-import Admin from './pages/Admin';
-import AdminProblemMetadata from './pages/AdminProblemMetadata';
-import Problems from './pages/Problems';
-import DailyChallenge from './pages/DailyChallenge';
-import Submissions from './pages/Submissions';
-import Discussions from './pages/Discussions';
-import Challenges from './pages/Challenges';
-import Contests from './pages/Contests';
-import ContestDetail from './pages/ContestDetail';
-import ContestLive from './pages/ContestLive';
-import ContestRanking from './pages/ContestRanking';
-import Notifications from './pages/Notifications';
-import Stories from './pages/Stories';
-import CodeEditorNew from './pages/CodeEditorNew';
+
+// Heavy / secondary routes (code-split for fast initial load)
+const CodeEditor = lazy(() => import('./pages/CodeEditor'));
+const CodeEditorNew = lazy(() => import('./pages/CodeEditorNew'));
+const SoloPractice = lazy(() => import('./pages/SoloPractice'));
+const Matchmaking = lazy(() => import('./pages/Matchmaking'));
+const FriendChallenge = lazy(() => import('./pages/FriendChallenge'));
+const JoinChallenge = lazy(() => import('./pages/JoinChallenge'));
+const Results = lazy(() => import('./pages/Results'));
+const Leaderboard = lazy(() => import('./pages/Leaderboard'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Admin = lazy(() => import('./pages/Admin'));
+const AdminProblemMetadata = lazy(() => import('./pages/AdminProblemMetadata'));
+const Problems = lazy(() => import('./pages/Problems'));
+const DailyChallenge = lazy(() => import('./pages/DailyChallenge'));
+const Submissions = lazy(() => import('./pages/Submissions'));
+const Discussions = lazy(() => import('./pages/Discussions'));
+const Challenges = lazy(() => import('./pages/Challenges'));
+const Contests = lazy(() => import('./pages/Contests'));
+const ContestDetail = lazy(() => import('./pages/ContestDetail'));
+const ContestLive = lazy(() => import('./pages/ContestLive'));
+const ContestRanking = lazy(() => import('./pages/ContestRanking'));
+const Notifications = lazy(() => import('./pages/Notifications'));
+const Stories = lazy(() => import('./pages/Stories'));
+
+const RouteFallback = () => (
+  <div className="h-screen flex items-center justify-center bg-slate-50 dark:bg-[#1a1a2e]">
+    <div className="w-6 h-6 border-2 border-slate-300 dark:border-[#3c3c3c] border-t-[#ffa116] rounded-full animate-spin" />
+  </div>
+);
 
 // Protected Route Component
 const ProtectedRoute = ({ children }) => {
@@ -188,7 +195,8 @@ function AppRoutes() {
   return (
     <>
       <Toaster position="top-right" reverseOrder={false} />
-      <Routes>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
         <Route path="/landing" element={<Landing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
@@ -220,7 +228,8 @@ function AppRoutes() {
         <Route path="/stories" element={<Stories />} />
 
         <Route path="*" element={<Navigate to="/" />} />
-      </Routes>
+        </Routes>
+      </Suspense>
     </>
   );
 }
