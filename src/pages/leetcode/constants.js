@@ -1,4 +1,5 @@
-export const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+import { API_URL } from '../../utils/api';
+export { API_URL };
 
 export const LANGUAGES = [
   { id: 'cpp', name: 'C++', monacoId: 'cpp' },

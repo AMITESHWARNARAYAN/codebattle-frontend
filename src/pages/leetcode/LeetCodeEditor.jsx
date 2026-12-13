@@ -1,12 +1,23 @@
 import { useEffect, useState, useRef, Component } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
+import { useMatchStore } from '../../store/matchStore';
 import Editor from '@monaco-editor/react';
 import { toast } from 'react-hot-toast';
 import { LANGUAGES, DEFAULT_CODE } from './constants';
 import * as api from './api';
 import { Skeleton, DescriptionTab, EditorialTab, SolutionsTab, SubmissionsTab, TestCasePanel, Confetti, ShortcutsModal, NotesTab } from './Panels';
 import { useThemeStore } from '../../store/themeStore';
+import {
+  joinMatch,
+  leaveMatch,
+  submitCodeNotification,
+  onOpponentSubmitted,
+  onOpponentGaveUp,
+  onMatchForfeited,
+  onMatchCompleted,
+  removeListener,
+} from '../../utils/socket';
 
 // Error Boundary
 class EditorErrorBoundary extends Component {
@@ -43,16 +54,20 @@ function findBodyPosition(code) {
 }
 
 function LeetCodeEditorInner() {
-  const { problemId } = useParams();
+  const { problemId, matchId } = useParams();
+  const isMatchMode = Boolean(matchId);
   const location = useLocation();
   const navigate = useNavigate();
   const editorRef = useRef(null);
   const monacoRef = useRef(null);
-  const syntaxCheckIdRef = useRef(0);
   const cursorPlacedRef = useRef(false);
   const { isDark, toggleTheme } = useThemeStore();
-  const { token } = useAuthStore();
+  const { user, token } = useAuthStore();
+  const { getMatch, submitCode: submitMatchCode, giveUp } = useMatchStore();
 
+  const [match, setMatch] = useState(null);
+  const [opponentSubmitted, setOpponentSubmitted] = useState(false);
+  const [soloTimeLeft, setSoloTimeLeft] = useState(600);
   const [problem, setProblem] = useState(location.state?.problem || null);
   const [loading, setLoading] = useState(true);
   const [code, setCode] = useState('');
@@ -107,9 +122,10 @@ function LeetCodeEditorInner() {
   useEffect(() => { localStorage.setItem('lc_lang', language); }, [language]);
   useEffect(() => { localStorage.setItem('lc_ww', wordWrap); }, [wordWrap]);
 
-  // Fetch problem + editor bootstrap data in a single roundtrip
+  // Fetch problem + editor bootstrap data (supports both /problem/:problemId and /match/:matchId)
   useEffect(() => {
-    if (!problemId) return;
+    const targetId = matchId || problemId;
+    if (!targetId) return;
     let cancelled = false;
 
     setLoading(true);
@@ -122,11 +138,26 @@ function LeetCodeEditorInner() {
     setBottomTab('testcase');
     setUnlockedHints([]);
     setEditorial(null);
-    setSyntaxErrors([]);
+    setMatch(null);
+    setOpponentSubmitted(false);
     loadedProblemIdRef.current = null;
 
     (async () => {
       try {
+        if (isMatchMode) {
+          const matchData = await getMatch(matchId);
+          if (cancelled) return;
+          const p = matchData?.problem;
+          if (!p) throw new Error('Match problem not found');
+          setMatch(matchData);
+          setProblem(p);
+          loadedProblemIdRef.current = p._id;
+          const savedLocal = localStorage.getItem(`code_match_${matchId}_${language}`);
+          setCode(savedLocal || p.functionSignature?.[language] || DEFAULT_CODE[language] || '');
+          if (Array.isArray(p.hints)) setHints(p.hints);
+          return;
+        }
+
         const data = await api.fetchEditorData(problemId, token);
         if (cancelled) return;
 
@@ -158,19 +189,21 @@ function LeetCodeEditorInner() {
       } catch (e) {
         if (cancelled) return;
         setNotFound(true);
-        toast.error('Failed to load problem');
+        toast.error(isMatchMode ? 'Failed to load match' : 'Failed to load problem');
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
 
     return () => { cancelled = true; };
-  }, [problemId, token]);
+  }, [problemId, matchId, isMatchMode, token]);
 
   // Language change (only after current problem has loaded)
   useEffect(() => {
     if (!problem || loadedProblemIdRef.current !== problem._id) return;
-    const saved = localStorage.getItem(`code_${problem._id}_${language}`) || localStorage.getItem(`code_${problemId}_${language}`);
+    const saved = isMatchMode
+      ? localStorage.getItem(`code_match_${matchId}_${language}`)
+      : (localStorage.getItem(`code_${problem._id}_${language}`) || localStorage.getItem(`code_${problemId}_${language}`));
     if (saved) { setCode(saved); return; }
     setCode(problem.functionSignature?.[language] || DEFAULT_CODE[language] || '');
   }, [language]);
@@ -179,11 +212,75 @@ function LeetCodeEditorInner() {
   useEffect(() => {
     if (!code || !problem?._id) return;
     const t = setTimeout(() => {
-      localStorage.setItem(`code_${problem._id}_${language}`, code);
-      api.saveDraft(problem._id, code, language, token).catch(() => { });
+      if (isMatchMode) {
+        localStorage.setItem(`code_match_${matchId}_${language}`, code);
+      } else {
+        localStorage.setItem(`code_${problem._id}_${language}`, code);
+        api.saveDraft(problem._id, code, language, token).catch(() => { });
+      }
     }, 3000);
     return () => clearTimeout(t);
-  }, [code, problem?._id, language, token]);
+  }, [code, problem?._id, matchId, isMatchMode, language, token]);
+
+  // Match Socket.io lifecycle (with full listener cleanup)
+  useEffect(() => {
+    if (!isMatchMode || !matchId) return;
+    joinMatch(matchId);
+
+    const handleOpponentSubmitted = (data) => {
+      setOpponentSubmitted(true);
+      toast.success(`${data.username || 'Opponent'} submitted!`);
+    };
+    const handleOpponentGaveUp = (data) => {
+      if (data.userId !== user?._id) {
+        toast.success(`${data.username || 'Opponent'} gave up! You won the battle!`, { duration: 5000 });
+        setMatch(prev => prev ? { ...prev, status: 'completed', winner: user?._id } : prev);
+        setTimeout(() => navigate(`/results/${matchId}`), 1500);
+      }
+    };
+    const handleMatchForfeited = (data) => {
+      const isWinner = data.winnerId === user?._id;
+      toast.success(isWinner ? 'Opponent forfeited! You won!' : 'Match forfeited!', { duration: 5000 });
+      setMatch(prev => prev ? { ...prev, status: 'completed' } : prev);
+      setTimeout(() => navigate(`/results/${matchId}`), 1500);
+    };
+    const handleMatchCompleted = (data) => {
+      setMatch(prev => prev ? { ...prev, status: 'completed' } : prev);
+      const isWinner = data.winnerId === user?._id;
+      if (isWinner) toast.success('Battle completed! You won!');
+      else if (data.winnerId) toast.error('Battle completed!');
+      setTimeout(() => navigate(`/results/${matchId}`), 1500);
+    };
+
+    onOpponentSubmitted(handleOpponentSubmitted);
+    onOpponentGaveUp(handleOpponentGaveUp);
+    onMatchForfeited(handleMatchForfeited);
+    onMatchCompleted(handleMatchCompleted);
+
+    return () => {
+      removeListener('opponent-submitted', handleOpponentSubmitted);
+      removeListener('opponent-gave-up', handleOpponentGaveUp);
+      removeListener('match-forfeited', handleMatchForfeited);
+      removeListener('match-completed', handleMatchCompleted);
+      leaveMatch(matchId);
+    };
+  }, [isMatchMode, matchId, user?._id, navigate]);
+
+  // Solo match countdown timer
+  useEffect(() => {
+    if (!isMatchMode || match?.matchType !== 'solo' || match?.status === 'completed') return;
+    const t = setInterval(() => {
+      setSoloTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(t);
+          actionsRef.current.handleSubmit?.();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [isMatchMode, match?.matchType, match?.status]);
 
   // Debounced live syntax checking for compiled/interpreted backend languages
   useEffect(() => {
@@ -365,6 +462,24 @@ function LeetCodeEditorInner() {
     if (!code.trim() || code.trim().length < 5) { toast.error('Code too short'); return; }
     setSubmitting(true); setBottomTab('result'); setShowConsole(true);
     try {
+      if (isMatchMode) {
+        const res = await submitMatchCode(matchId, code, language);
+        const exec = res.executionResult || res;
+        setSubmitResult(exec);
+        updateEditorMarkers(exec.errors || (exec.status?.toLowerCase().includes('error') ? [exec.compile_output || exec.status] : []));
+        if (match?.matchType !== 'solo' && user) {
+          submitCodeNotification(matchId, user._id, user.username);
+        }
+        if (exec.status === 'Accepted') {
+          toast.success('✓ All test cases passed!');
+          setShowConfetti(true);
+          setTimeout(() => setShowConfetti(false), 3000);
+        } else {
+          toast.error(`✗ ${exec.status || 'Failed'}: ${exec.testCasesPassed || 0}/${exec.totalTestCases || 0} passed`);
+        }
+        return;
+      }
+
       const r = await api.submitCode(code, language, problem._id, token);
       setSubmitResult(r);
       updateEditorMarkers(r.errors || (r.status?.toLowerCase().includes('error') ? [r.compile_output || r.status] : []));
@@ -383,10 +498,23 @@ function LeetCodeEditorInner() {
         api.fetchSubmissions(problem._id, token).then(setSubmissions);
       }
     } catch (e) { 
-      toast.error(e.message); 
-      updateEditorMarkers([e.message]);
+      const msg = e.response?.data?.message || e.message || 'Submit failed';
+      toast.error(msg); 
+      updateEditorMarkers([msg]);
     }
     finally { setSubmitting(false); }
+  };
+
+  const handleGiveUp = async () => {
+    if (!isMatchMode || !match || match.matchType === 'solo') return;
+    if (!confirm('Give up? Your opponent will win!')) return;
+    try {
+      await giveUp(matchId);
+      toast.success('You gave up');
+      setTimeout(() => navigate(`/results/${matchId}`), 1500);
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Failed to give up');
+    }
   };
 
   actionsRef.current = { handleRun, handleSubmit };
@@ -479,7 +607,10 @@ function LeetCodeEditorInner() {
 
   if (notFound && !loading) return <div className="h-screen bg-slate-100 dark:bg-[#1a1a2e] flex items-center justify-center text-center"><div><p className="text-[#ef4743] mb-3">Problem not found</p><button onClick={() => navigate('/problems')} className="px-4 py-2 bg-[#2cbb5d] text-white rounded-lg text-sm">Go Back</button></div></div>;
 
-  const visibleTestCases = (problem?.testCases || []).filter(tc => !tc.isHidden);
+  const visibleTestCases = (problem?.testCases || problem?.visibleTestCases || []).filter(tc => !tc.isHidden);
+  const matchType = match?.matchType || 'solo';
+  const isVsMatch = isMatchMode && (matchType === 'matchmaking' || matchType === 'friend');
+  const opponent = isVsMatch && match?.players ? match.players.find(p => (p._id || p) !== user?._id) : null;
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 dark:bg-[#1a1a2e] text-slate-800 dark:text-[#eff1f6] overflow-hidden select-none" style={{ fontFamily: "-apple-system,BlinkMacSystemFont,'Inter',sans-serif" }}>
@@ -488,15 +619,31 @@ function LeetCodeEditorInner() {
 
       {/* NAVBAR */}
       <nav className="h-[46px] flex-shrink-0 bg-slate-200 dark:bg-[#282828] border-b border-slate-300 dark:border-[#3c3c3c] flex items-center px-3 gap-2 z-20 text-slate-850 dark:text-[#eff1f6]">
-        <button onClick={() => navigate('/problems')} className="text-[#ffa116] font-bold text-base mr-2 hover:opacity-80 transition">CB</button>
-        <button onClick={() => navigate('/problems')} className="p-1.5 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition" title="Problem List">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-        </button>
-        <div className="flex items-center gap-0.5">
-          <button onClick={goPrev} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition"><svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg></button>
-          <button onClick={goNext} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition"><svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6" /></svg></button>
-        </div>
+        <button onClick={() => navigate(isMatchMode ? '/' : '/problems')} className="text-[#ffa116] font-bold text-base mr-2 hover:opacity-80 transition">CB</button>
+        {!isMatchMode && (
+          <>
+            <button onClick={() => navigate('/problems')} className="p-1.5 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition" title="Problem List">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+            </button>
+            <div className="flex items-center gap-0.5">
+              <button onClick={goPrev} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition"><svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg></button>
+              <button onClick={goNext} className="p-1 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition"><svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6" /></svg></button>
+            </div>
+          </>
+        )}
+        {isMatchMode && (
+          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${isVsMatch ? 'bg-[#ef474320] text-[#ef4743]' : 'bg-[#ffc01e20] text-[#ffc01e]'}`}>
+            {matchType === 'matchmaking' ? '⚔ RANKED' : matchType === 'friend' ? '👥 FRIEND' : '🎯 SOLO'}
+          </span>
+        )}
         <span className="text-sm font-medium truncate max-w-[300px] text-slate-800 dark:text-white">{problem?.title || 'Loading...'}</span>
+        {isVsMatch && opponent && (
+          <div className="hidden sm:flex items-center gap-1.5 ml-2 px-2 py-1 rounded bg-slate-300/60 dark:bg-[#ffffff08] text-xs">
+            <span className="text-slate-500 dark:text-[#eff1f680]">vs</span>
+            <span className="text-slate-800 dark:text-[#eff1f6] font-medium">{opponent.username || 'Opponent'}</span>
+            {opponentSubmitted && <span className="text-[#2cbb5d] font-bold">✓ Submitted</span>}
+          </div>
+        )}
         <div className="flex-1" />
         <button onClick={toggleTheme} className="p-1.5 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition" title="Toggle Theme">
           {isDark ? (
@@ -511,14 +658,19 @@ function LeetCodeEditorInner() {
           )}
         </button>
         <button onClick={() => setShowShortcuts(true)} className="p-1.5 rounded hover:bg-slate-300 dark:hover:bg-[#ffffff12] text-slate-600 dark:text-[#eff1f680] transition text-xs" title="Shortcuts">⌨</button>
-        <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-[#eff1f680] mr-2">
+        <div className={`flex items-center gap-1.5 text-xs mr-2 ${isMatchMode && matchType === 'solo' && soloTimeLeft < 60 ? 'text-[#ef4743] font-mono' : 'text-slate-600 dark:text-[#eff1f680]'}`}>
           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>
-          {fmtTime(elapsed)}
+          {fmtTime(isMatchMode && matchType === 'solo' ? soloTimeLeft : elapsed)}
         </div>
-        <button onClick={handleRun} disabled={running || submitting} className="h-[30px] px-3.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-[#404040] text-slate-800 dark:text-[#eff1f6] hover:bg-slate-300 dark:hover:bg-[#ffffff12] disabled:opacity-40 transition flex items-center gap-1.5">
+        {isVsMatch && match?.status !== 'completed' && (
+          <button onClick={handleGiveUp} className="h-[30px] px-3 rounded-lg text-xs font-medium border border-[#ef474340] text-[#ef4743] hover:bg-[#ef474315] transition mr-1">
+            Give Up
+          </button>
+        )}
+        <button onClick={handleRun} disabled={running || submitting || match?.status === 'completed'} className="h-[30px] px-3.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-[#404040] text-slate-800 dark:text-[#eff1f6] hover:bg-slate-300 dark:hover:bg-[#ffffff12] disabled:opacity-40 transition flex items-center gap-1.5">
           {running ? <div className="w-3 h-3 border border-slate-500 dark:border-[#eff1f680] border-t-white rounded-full animate-spin" /> : <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>}Run
         </button>
-        <button onClick={handleSubmit} disabled={running || submitting} className="h-[30px] px-3.5 rounded-lg text-xs font-medium bg-[#2cbb5d] text-white hover:bg-[#26a651] disabled:opacity-40 transition flex items-center gap-1.5">
+        <button onClick={handleSubmit} disabled={running || submitting || match?.status === 'completed'} className="h-[30px] px-3.5 rounded-lg text-xs font-medium bg-[#2cbb5d] text-white hover:bg-[#26a651] disabled:opacity-40 transition flex items-center gap-1.5">
           {submitting ? <div className="w-3 h-3 border border-white/50 border-t-white rounded-full animate-spin" /> : <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" /></svg>}Submit
         </button>
 

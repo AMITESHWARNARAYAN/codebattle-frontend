@@ -15,8 +15,7 @@ import VerifyEmail from './pages/VerifyEmail';
 import Dashboard from './pages/Dashboard';
 
 // Heavy / secondary routes (code-split for fast initial load)
-const CodeEditor = lazy(() => import('./pages/CodeEditor'));
-const CodeEditorNew = lazy(() => import('./pages/CodeEditorNew'));
+const CodeEditor = lazy(() => import('./pages/leetcode/LeetCodeEditor'));
 const SoloPractice = lazy(() => import('./pages/SoloPractice'));
 const Matchmaking = lazy(() => import('./pages/Matchmaking'));
 const FriendChallenge = lazy(() => import('./pages/FriendChallenge'));
@@ -55,7 +54,8 @@ const AdminRoute = ({ children }) => {
   const token = useAuthStore((state) => state.token);
   const user = useAuthStore((state) => state.user);
   if (!token) return <Navigate to="/login" />;
-  if (user && !user.isAdmin) return <Navigate to="/" />;
+  if (!user) return <RouteFallback />;
+  if (!user.isAdmin) return <Navigate to="/" />;
   return children;
 };
 
@@ -219,8 +219,8 @@ function AppRoutes() {
         <Route path="/match/solo" element={<SoloPractice />} />
         <Route path="/match/join/:inviteCode" element={<ProtectedRoute><JoinChallenge /></ProtectedRoute>} />
         <Route path="/match/:matchId" element={<ProtectedRoute><CodeEditor /></ProtectedRoute>} />
-        <Route path="/code-editor/:problemId" element={<CodeEditorNew />} />
-        <Route path="/problem/:problemId" element={<CodeEditorNew />} />
+        <Route path="/code-editor/:problemId" element={<CodeEditor />} />
+        <Route path="/problem/:problemId" element={<CodeEditor />} />
         <Route path="/results/:matchId" element={<ProtectedRoute><Results /></ProtectedRoute>} />
         <Route path="/leaderboard" element={<Leaderboard />} />
         <Route path="/profile/:username" element={<Profile />} />

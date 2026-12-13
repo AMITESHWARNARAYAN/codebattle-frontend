@@ -5,8 +5,7 @@ import axios from 'axios';
 import { ChevronLeft, Search, ChevronDown, ChevronUp, Building2, ListChecks, CheckCircle2, Code2, X, Award, Circle, Flame, Tag, ChevronRight } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import GuestHeader from '../components/GuestHeader';
-
-const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+import { API_URL, getAuthHeaders } from '../utils/api';
 
 export default function Problems() {
   const navigate = useNavigate();
@@ -19,6 +18,7 @@ export default function Problems() {
   const [selectedList, setSelectedList] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
+  const [trackFilter, setTrackFilter] = useState('all'); // 'all' | 'dsa' | 'cp'
   const [sortBy, setSortBy] = useState('');
   const [allTags, setAllTags] = useState([]);
 
@@ -56,12 +56,13 @@ export default function Problems() {
       if (selectedStatus) params.set('status', selectedStatus.toLowerCase());
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (sortBy) params.set('sort', sortBy);
-      params.set('isCP', 'false');
+      if (trackFilter === 'dsa') params.set('isCP', 'false');
+      else if (trackFilter === 'cp') params.set('isCP', 'true');
       params.set('page', page);
       params.set('limit', 50);
 
       const res = await axios.get(`${API_URL}/problems?${params}`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: getAuthHeaders()
       });
 
       // Handle both old format (array) and new format (object with problems)
@@ -80,10 +81,10 @@ export default function Problems() {
     } finally {
       setLoading(false);
     }
-  }, [selectedDifficulty, selectedTag, selectedCompany, selectedList, selectedStatus, debouncedSearch, sortBy, page]);
+  }, [selectedDifficulty, selectedTag, selectedCompany, selectedList, selectedStatus, debouncedSearch, sortBy, trackFilter, page]);
 
   useEffect(() => { fetchProblems(); }, [fetchProblems]);
-  useEffect(() => { setPage(1); }, [selectedDifficulty, selectedTag, selectedCompany, selectedList, selectedStatus, debouncedSearch, sortBy]);
+  useEffect(() => { setPage(1); }, [selectedDifficulty, selectedTag, selectedCompany, selectedList, selectedStatus, debouncedSearch, sortBy, trackFilter]);
 
   const activeFiltersCount = [selectedDifficulty, selectedCompany, selectedList, selectedStatus, selectedTag].filter(Boolean).length;
   const clearFilters = () => { setSelectedDifficulty(''); setSelectedCompany(''); setSelectedList(''); setSelectedStatus(''); setSelectedTag(''); setSearchQuery(''); };
@@ -202,12 +203,31 @@ export default function Problems() {
               </div>
             )}
 
-            {/* Search */}
-            <div className="mb-5">
-              <div className="relative">
+            {/* Search + Track Switcher */}
+            <div className="mb-5 flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
                 <Search className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
                 <input type="text" placeholder="Search problems..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
                   className="w-full pl-10 pr-4 py-3 bg-white dark:bg-dark-900 border border-gray-200 dark:border-dark-800 rounded-lg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-gray-400 dark:focus:border-gray-600 transition" />
+              </div>
+              <div className="inline-flex rounded-lg border border-gray-200 dark:border-dark-800 bg-white dark:bg-dark-900 p-1 self-start sm:self-auto">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'dsa', label: 'DSA' },
+                  { id: 'cp', label: 'CP' },
+                ].map(t => (
+                  <button
+                    key={t.id}
+                    onClick={() => setTrackFilter(t.id)}
+                    className={`px-3.5 py-2 rounded-md text-xs font-semibold transition ${
+                      trackFilter === t.id
+                        ? 'bg-orange-500 text-white shadow-sm'
+                        : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
             </div>
 
