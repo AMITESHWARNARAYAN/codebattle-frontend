@@ -611,7 +611,7 @@ function LeetCodeEditorInner() {
               <>
                 <div className="h-[5px] flex-shrink-0 cursor-row-resize bg-slate-300 dark:bg-[#1a1a2e] hover:bg-[#ffa11640] active:bg-[#ffa11660] transition-colors" onMouseDown={startVResize} />
                 <div style={{ height: `${100 - editorHeight}%` }} className="overflow-hidden">
-                  <TestCasePanel testCases={visibleTestCases} activeCase={activeTestCase} setActiveCase={setActiveTestCase} runResult={runResult} submitResult={submitResult} activeTab={bottomTab} setActiveTab={setBottomTab} customCases={customCases} setCustomCases={setCustomCases} onAddCase={onAddCase} onRemoveCase={onRemoveCase} onCloneCase={onCloneCase} />
+                  <TestCasePanel testCases={visibleTestCases} activeCase={activeTestCase} setActiveCase={setActiveTestCase} runResult={runResult} submitResult={submitResult} activeTab={bottomTab} setActiveTab={setBottomTab} customCases={customCases} setCustomCases={setCustomCases} onAddCase={onAddCase} onRemoveCase={onRemoveCase} onCloneCase={onCloneCase} metaParams={problem?.metaData?.params} />
                 </div>
               </>
             )}

@@ -487,7 +487,7 @@ export function NotesTab({ problemId }) {
 }
 
 /* ─── TestCase Panel (with editable inputs + custom cases + pass/fail badges) ─── */
-export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult, submitResult, activeTab, setActiveTab, customCases, setCustomCases, onAddCase, onRemoveCase, onCloneCase }) {
+export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult, submitResult, activeTab, setActiveTab, customCases, setCustomCases, onAddCase, onRemoveCase, onCloneCase, metaParams }) {
   const allCases = [...(testCases || []), ...(customCases || [])];
   const activeResult = submitResult || runResult;
   const result = activeTab === 'result' ? activeResult : null;
@@ -554,7 +554,7 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
                     <textarea value={allCases[activeCase].input || ''} onChange={e => handleInputChange(activeCase, e.target.value)}
                       className="mt-1 w-full bg-white dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-800 dark:text-[#eff1f6cc] outline-none border border-slate-300 dark:border-[#3c3c3c] focus:border-[#ffa116] transition resize-none" rows={3} placeholder='Enter JSON args e.g. [[2,7,11,15], 9]' />
                   ) : (
-                    <div className="mt-1 bg-slate-100 dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-700 dark:text-[#eff1f6cc] whitespace-pre-wrap break-all border border-slate-200 dark:border-none">{allCases[activeCase].input}</div>
+                    <div className="mt-1 bg-slate-100 dark:bg-[#282828] rounded-lg p-3 font-mono text-xs text-slate-700 dark:text-[#eff1f6cc] whitespace-pre-wrap break-all border border-slate-200 dark:border-none">{formatNamedInput(allCases[activeCase].input, metaParams)}</div>
                   )}
                 </div>
                 <div>
@@ -659,7 +659,7 @@ export function TestCasePanel({ testCases, activeCase, setActiveCase, runResult,
                     {out.input && (
                       <div className="mb-2">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-0.5">Input</span>
-                        <div className="bg-slate-100 dark:bg-black/30 p-2 rounded-lg font-mono text-slate-700 dark:text-[#eff1f6cc] break-all border border-slate-200/60 dark:border-white/5">{out.input}</div>
+                        <div className="bg-slate-100 dark:bg-black/30 p-2 rounded-lg font-mono text-slate-700 dark:text-[#eff1f6cc] break-all border border-slate-200/60 dark:border-white/5">{formatNamedInput(out.input, metaParams)}</div>
                       </div>
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
